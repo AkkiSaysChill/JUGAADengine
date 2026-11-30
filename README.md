@@ -1,6 +1,6 @@
 # JUGAAD Engine (`Just Utilizing Garbage And Absolutely Duck-Tape Engine`)
 
-SheepRace Engine (`GameEngine` in CMake) is a modular C++17 3D game engine built on Raylib (OpenGL 3.3), Bullet Physics (`bullet3`), Dear ImGui (`rlImGui`), ImGuizmo, `nlohmann::json`, and a binary asset bundler. Core engine systems live in a standalone static library (`engine`) consumed by multiple independent game projects under `projects/`.
+JUGAAD Engine (`GameEngine` in CMake) is a modular C++17 3D game engine built on Raylib (OpenGL 3.3), Bullet Physics (`bullet3`), Dear ImGui (`rlImGui`), ImGuizmo, `nlohmann::json`, and a binary asset bundler. Core engine systems live in a standalone static library (`engine`) consumed by multiple independent game projects under `projects/`.
 
 ---
 
