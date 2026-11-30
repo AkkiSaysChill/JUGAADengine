@@ -24,6 +24,10 @@ target_include_directories(EndlessOcean_run PUBLIC
 
 set(RES_DIR ${CMAKE_CURRENT_SOURCE_DIR}/resources)
 
+file(GLOB_RECURSE ENGINE_SHADERS CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/include/engine/shader/*"
+)
+
 # --- Asset Bundling ---
 add_custom_command(
     OUTPUT
@@ -35,7 +39,7 @@ add_custom_command(
     COMMAND asset_bundler ${RES_DIR}/boats ${CMAKE_CURRENT_BINARY_DIR}/boat.bin
     COMMAND asset_bundler ${RES_DIR}/items ${CMAKE_CURRENT_BINARY_DIR}/items.bin
     COMMAND asset_bundler ${RES_DIR}/env ${CMAKE_CURRENT_BINARY_DIR}/env.bin
-    DEPENDS asset_bundler
+    DEPENDS asset_bundler ${ENGINE_SHADERS}
     COMMENT "Packing EndlessOcean game assets (shaders, boats)"
 )
 

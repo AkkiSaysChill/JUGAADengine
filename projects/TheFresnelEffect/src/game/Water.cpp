@@ -58,7 +58,8 @@ Water::Water(Engine *engine, Vector3 pos, Vector2 size) : m_engine(engine) {
   m_waterModel.materials[0].maps[MATERIAL_MAP_EMISSION].texture =
       m_engine->GetRenderer().GetReflectionTarget().texture;
 
-  AddComponent<DrawableComponent>(m_waterModel);
+  auto drawable = AddComponent<DrawableComponent>(m_waterModel);
+  drawable->SetShadingPolicy(ShadingPolicy::SPECIALIZED);
 }
 
 Water::~Water() { UnloadModel(m_waterModel); }

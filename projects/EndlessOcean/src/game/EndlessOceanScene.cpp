@@ -205,53 +205,20 @@ void EndlessOceanScene::Update(float deltaTime) {
     m_sinkOffset = fminf(m_sinkOffset + 2.2f * deltaTime, 18.0f);
   }
 
-  Shader shadowShader = m_engine->GetRenderer().GetShadowShader();
-  Shader skyShader = m_engine->GetRenderer().GetSkyShader();
-
-  dayNight.ApplyToShaders(shadowShader, skyShader);
-
   const auto &weatherProf = weatherSys.GetActiveProfile();
-  Vector4 dimmedSun = Vector4Scale(dayNight.GetCurrentLighting().lightColor,
-                                   weatherProf.sunDimFactor);
-  int lightColLoc = GetShaderLocation(shadowShader, "lightColor");
-  if (lightColLoc != -1) {
-    SetShaderValue(shadowShader, lightColLoc, &dimmedSun, SHADER_UNIFORM_VEC4);
-  }
-
-  if (skyShader.id > 0) {
-    int covLoc = GetShaderLocation(skyShader, "u_cloudCover");
-    if (covLoc != -1)
-      SetShaderValue(skyShader, covLoc, &weatherProf.cloudCover,
-                     SHADER_UNIFORM_FLOAT);
-
-    int falLoc = GetShaderLocation(skyShader, "u_cloudFalloff");
-    if (falLoc != -1)
-      SetShaderValue(skyShader, falLoc, &weatherProf.cloudFalloff,
-                     SHADER_UNIFORM_FLOAT);
-
-    int fogLoc = GetShaderLocation(skyShader, "u_fogDensity");
-    if (fogLoc != -1)
-      SetShaderValue(skyShader, fogLoc, &weatherProf.fogDensity,
-                     SHADER_UNIFORM_FLOAT);
-
-    int horLoc = GetShaderLocation(skyShader, "u_horizonColor");
-    if (horLoc != -1) {
-      Vector3 blendedHor =
-          Vector3Multiply(dayNight.GetCurrentLighting().equatorColor,
-                          weatherProf.horizonHazeTint);
-      SetShaderValue(skyShader, horLoc, &blendedHor, SHADER_UNIFORM_VEC3);
-    }
-  }
 
   auto &fog = m_engine->GetRenderer().Fog;
   fog.nearPlane = 0.1f;
   fog.farPlane = 15000.0f;
   fog.color = Vector3Multiply(dayNight.GetCurrentLighting().equatorColor,
                               weatherProf.horizonHazeTint);
-  fog.density = 10.0f;
+  float weatherT = Clamp(weatherProf.fogDensity / 0.00095f, 0.0f, 1.0f);
+  fog.density = weatherProf.fogDensity * 8.0f;
   fog.baseHeight = -10.0f;
   fog.maxHeight = 140.0f;
-  fog.startDist = 1.2f;
+  fog.startDist = 15.0f;
+  fog.endDist = Lerp(2200.0f, 750.0f, weatherT);
+  fog.heightFalloff = 0.004f;
 
   // Debug [T]: Cycle island profile (0=Wilderness, 1=Settlement,
   // 2=SpecialIsland)
@@ -925,6 +892,8 @@ void EndlessOceanScene::DrawCraftingOverlay() {
   }
 }
 
+void EndlessOceanScene::DrawOpaque3D() { m_island.Draw(); }
+
 void EndlessOceanScene::Draw3D() {
   Camera &cam = m_engine->GetCamera();
 
@@ -942,7 +911,6 @@ void EndlessOceanScene::Draw3D() {
   }
 
   m_ocean.Draw();
-  m_island.Draw();
 
   const ItemDef *equippedDef =
       ItemDatabase::GetInstance().GetItem(m_inventory.GetEquippedItemId());

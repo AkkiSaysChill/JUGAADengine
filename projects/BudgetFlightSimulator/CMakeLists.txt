@@ -41,6 +41,10 @@ file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/DATA/SFX)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/DATA/COMIC)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/DATA/VOICEOVERS)
 
+file(GLOB_RECURSE ENGINE_SHADERS CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/include/engine/shader/*"
+)
+
 # --- Asset Bundling (Scoped per Project Target) ---
 add_custom_command(
     OUTPUT
@@ -66,7 +70,7 @@ add_custom_command(
     COMMAND asset_bundler ${RES_DIR}/sfx ${CMAKE_CURRENT_BINARY_DIR}/DATA/SFX/sfx.bin
     COMMAND asset_bundler ${RES_DIR}/comic ${CMAKE_CURRENT_BINARY_DIR}/DATA/COMIC/comic.bin
     COMMAND asset_bundler ${RES_DIR}/voiceover ${CMAKE_CURRENT_BINARY_DIR}/DATA/VOICEOVERS/voiceovers.bin
-    DEPENDS asset_bundler
+    DEPENDS asset_bundler ${ENGINE_SHADERS}
     COMMENT "Packing BudgetFlightSimulator game assets (shaders, planes, city, houses, trees, missions, sfx)"
 )
 

@@ -2,9 +2,11 @@
 
 uniform float iTime;
 uniform vec2 iResolution;       // Quarter-res dimensions
-uniform vec3 u_lightDir;        // Points toward sun (m_currentSkySunVector)
+uniform vec3 u_lightDir;        // Points toward sun/moon (m_currentSkySunVector)
+uniform vec3 u_sunColor;        // Shared sunlight/moonlight color (weather-dimmed)
 uniform vec3 u_skyColor;
 uniform vec3 u_horizonColor;
+uniform int  u_isNight;         // 1 when moon is active (from DayNightCycle)
 uniform float u_cloudCover;     // From DayNightCycle (0.0 - 1.0)
 uniform float u_cloudFalloff;
 
@@ -14,7 +16,6 @@ uniform vec3 u_cameraUp;
 uniform vec3 u_cameraRight;
 uniform float u_cameraFovY;
 
-uniform sampler2D iChannel0;
 uniform sampler2D depthTexture;
 uniform float u_nearPlane;
 uniform float u_farPlane;
@@ -104,7 +105,7 @@ void main() {
         float tMin = (CLOUD_MIN_Y - u_cameraPos.y) / rd.y;
         float tMax = (CLOUD_MAX_Y - u_cameraPos.y) / rd.y;
         tStart = max(0.0, min(tMin, tMax));
-        tEnd   = min(max(tMin, tMax), tStart + 4000.0);
+        tEnd   = min(max(tMin, tMax), tStart + 3200.0);
     }
 
     float rawDepth = texture(depthTexture, uv).r;
@@ -120,7 +121,7 @@ void main() {
     }
 
     float marchDist = tEnd - tStart;
-    float stepSize = clamp(marchDist / float(MAX_STEPS), 12.0, 90.0);
+    float stepSize = max(marchDist / float(MAX_STEPS), 12.0);
 
     // Interleaved Gradient Noise jitter
     float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
@@ -128,8 +129,8 @@ void main() {
 
     vec3 sunDir = normalize(u_lightDir);
     if (length(sunDir) < 0.01) sunDir = normalize(vec3(0.3, 0.8, 0.4));
-    bool isNight = (sunDir.y < 0.0);
-    if (isNight) sunDir = -sunDir;
+    bool isNight = (u_isNight != 0) || (sunDir.y < 0.0);
+    if (sunDir.y < 0.0) sunDir = -sunDir;
 
     float cosTheta = dot(rd, sunDir);
     // Dual-lobe phase: strong forward silver lining + subtle back-scatter
@@ -138,13 +139,14 @@ void main() {
     vec3 skyCol = (length(u_skyColor) > 0.01) ? u_skyColor : vec3(0.48, 0.65, 0.90);
     vec3 horCol = (length(u_horizonColor) > 0.01) ? u_horizonColor : vec3(0.72, 0.80, 0.88);
 
-    // Warm sunlit highlight vs cool shadowed underside (creates 3D depth)
-    vec3 sunCol = isNight ? vec3(0.32, 0.42, 0.62)
-                          : mix(vec3(1.0, 0.55, 0.25), vec3(1.05, 1.00, 0.94), clamp(sunDir.y * 2.5, 0.0, 1.0));
-    vec3 shadowBottomCol = isNight ? vec3(0.04, 0.06, 0.12)
-                                   : mix(vec3(0.22, 0.24, 0.34), vec3(0.30, 0.38, 0.52), clamp(sunDir.y * 2.0, 0.0, 1.0));
-    vec3 shadowTopCol    = isNight ? vec3(0.12, 0.16, 0.26)
-                                   : mix(horCol, skyCol, 0.55) * 0.85;
+    // Warm sunlit highlight vs cool shadowed underside driven by DayNightCycle + WeatherSystem
+    vec3 envSun = (dot(u_sunColor, u_sunColor) > 0.0001)
+                      ? u_sunColor
+                      : (isNight ? vec3(0.18, 0.24, 0.38)
+                                 : mix(vec3(1.0, 0.55, 0.25), vec3(1.05, 1.00, 0.94), clamp(sunDir.y * 2.5, 0.0, 1.0)));
+    vec3 sunCol = isNight ? envSun * 1.65 : envSun * 1.05;
+    vec3 shadowBottomCol = mix(horCol, skyCol, 0.20) * (isNight ? 0.85 : 0.65);
+    vec3 shadowTopCol    = mix(horCol, skyCol, 0.65) * (isNight ? 1.15 : 0.95);
 
     // Exponential sun-march distances: tight local crevices + big macro shadows
     const float sunDists[4] = float[4](15.0, 38.0, 85.0, 175.0);
@@ -191,12 +193,11 @@ void main() {
             if (transmittance < 0.02) break;
         }
         t += stepSize;
-        stepSize *= 1.05;
     }
 
-    // Distance aerial perspective (blends far clouds into horizon haze)
-    float distFade = exp(-tStart * 0.00018);
+    // Distance aerial perspective: apply distFade equally to premultiplied RGB and alpha
+    float distFade = exp(-tStart * 0.00020) * smoothstep(5500.0, 2200.0, tStart);
     float alpha = (1.0 - transmittance) * distFade;
 
-    finalColor = vec4(lightEnergy, alpha);
+    finalColor = vec4(lightEnergy * distFade, alpha);
 }

@@ -3,7 +3,26 @@
 #include "raylib.h"
 #include "rlImGui.h"
 #include "rlgl.h"
+#include <algorithm>
 #include <raymath.h>
+
+static void SyncRendererEnvironment(Renderer *renderer,
+                                    const DayNightCycle &dayNight,
+                                    const WeatherSystem &weatherSys) {
+  if (!renderer)
+    return;
+  const auto &lighting = dayNight.GetCurrentLighting();
+  const auto &weather = weatherSys.GetActiveProfile();
+  Vector3 dimmedSunColor = {lighting.lightColor.x * weather.sunDimFactor,
+                            lighting.lightColor.y * weather.sunDimFactor,
+                            lighting.lightColor.z * weather.sunDimFactor};
+  Vector3 horizonColor =
+      Vector3Multiply(lighting.equatorColor, weather.horizonHazeTint);
+  renderer->SetEnvironmentLighting(dimmedSunColor, lighting.skyColor,
+                                   lighting.equatorColor, lighting.groundColor,
+                                   horizonColor, lighting.isNight);
+  renderer->SetSkyFogDensity(weather.fogDensity);
+}
 
 Engine::Engine()
     : m_screenWidth(1280), m_screenHeight(720), m_renderer(nullptr),
@@ -29,6 +48,7 @@ void Engine::Initialize() {
 
   m_sceneManager.Initialize(this);
   m_weatherSystem.Initialize(1400);
+  SyncRendererEnvironment(m_renderer, m_dayNightCycle, m_weatherSystem);
 
   m_camera.up = {0.0f, 1.0f, 0.0f};
   m_camera.projection = CAMERA_PERSPECTIVE;
@@ -91,10 +111,13 @@ void Engine::Run() {
 
       float lightOrthoSize = 650.0f;
 
+      SyncRendererEnvironment(m_renderer, m_dayNightCycle, m_weatherSystem);
+
       m_renderer->Render(m_gameObjectManager, m_camera, *m_postProcessing,
                          lightDir, PostProcessingActive, m_camera.fovy,
                          shininess, specStrength, cloudCover, cloudFalloff,
-                         lightOrthoSize, [&]() { activeScene->Draw3D(); });
+                         lightOrthoSize, [&]() { activeScene->Draw3D(); },
+                         [&]() { activeScene->DrawOpaque3D(); });
 
       activeScene->Draw();
     }

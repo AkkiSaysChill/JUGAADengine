@@ -926,22 +926,53 @@ void ProceduralIsland::Generate(Vector3 centerPos, unsigned int seed,
   m_generated = true;
 }
 
+static void DrawModelShadowAware(const Model &model, Vector3 position,
+                                 Vector3 rotAxis, float rotAngleDeg,
+                                 Vector3 scale, bool useDepthShader,
+                                 Shader depthShader) {
+  if (!useDepthShader) {
+    DrawModelEx(model, position, rotAxis, rotAngleDeg, scale, WHITE);
+    return;
+  }
+
+  Matrix matScale = MatrixScale(scale.x, scale.y, scale.z);
+  Matrix matRotation = MatrixRotate(rotAxis, rotAngleDeg * DEG2RAD);
+  Matrix matTranslation = MatrixTranslate(position.x, position.y, position.z);
+  Matrix matTransform =
+      MatrixMultiply(MatrixMultiply(matScale, matRotation), matTranslation);
+  Matrix worldTransform = MatrixMultiply(model.transform, matTransform);
+
+  for (int i = 0; i < model.meshCount; ++i) {
+    int matIdx = model.meshMaterial ? model.meshMaterial[i] : 0;
+    Material tempMat = model.materials[matIdx];
+    tempMat.shader = depthShader;
+    DrawMesh(model.meshes[i], tempMat, worldTransform);
+  }
+}
+
 void ProceduralIsland::Draw() {
   if (!m_generated || m_visualScale <= 0.01f)
     return;
 
   float s = m_visualScale;
   Vector3 camPos = m_engine->GetCamera().position;
+  auto &renderer = m_engine->GetRenderer();
+  const bool useDepthShader =
+      renderer.IsInShadowPass() && renderer.GetShadowDepthShader().id > 0;
+  Shader depthShader = renderer.GetShadowDepthShader();
 
   if (m_islandModelLoaded) {
-    DrawModel(m_islandModel, m_center, s, WHITE);
+    DrawModelShadowAware(m_islandModel, m_center, Vector3{0.0f, 1.0f, 0.0f},
+                         0.0f, Vector3{s, s, s}, useDepthShader, depthShader);
   }
 
   if (m_dockLoaded) {
     Vector3 scaledDockPos = Vector3Add(
         m_center, Vector3Scale(Vector3Subtract(m_dockPos, m_center), s));
-    DrawModelEx(m_dockModel, scaledDockPos, Vector3{0.0f, 1.0f, 0.0f}, 90.0f,
-                Vector3{0.01f * s, 0.01f * s, 0.01f * s}, WHITE);
+    DrawModelShadowAware(m_dockModel, scaledDockPos,
+                         Vector3{0.0f, 1.0f, 0.0f}, 90.0f,
+                         Vector3{0.01f * s, 0.01f * s, 0.01f * s},
+                         useDepthShader, depthShader);
   }
 
   for (const auto &inst : m_structures) {
@@ -953,8 +984,9 @@ void ProceduralIsland::Draw() {
         m_center, Vector3Scale(Vector3Subtract(inst.position, m_center), s));
     Vector3 finalScale = {inst.scale.x * s, inst.scale.y * s, inst.scale.z * s};
 
-    DrawModelEx(it->second.model, scaledPos, Vector3{0.0f, 1.0f, 0.0f},
-                inst.rotY, finalScale, WHITE);
+    DrawModelShadowAware(it->second.model, scaledPos,
+                         Vector3{0.0f, 1.0f, 0.0f}, inst.rotY, finalScale,
+                         useDepthShader, depthShader);
   }
 
   if (m_natureLoaded) {
@@ -980,6 +1012,9 @@ void ProceduralIsland::Draw() {
 
       Material mat =
           m_naturePack.materials[m_naturePack.meshMaterial[t.meshIndex]];
+      if (useDepthShader) {
+        mat.shader = depthShader;
+      }
       DrawMesh(m_naturePack.meshes[t.meshIndex], mat, m);
     }
   }

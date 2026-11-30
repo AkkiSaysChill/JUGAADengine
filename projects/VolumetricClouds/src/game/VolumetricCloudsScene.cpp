@@ -149,45 +149,6 @@ void VolumetricCloudsScene::Update(float deltaTime) {
     dayNight.SetTime(dayNight.GetTime() + 1.5f * deltaTime);
   if (IsKeyDown(KEY_O))
     dayNight.SetTime(dayNight.GetTime() - 1.5f * deltaTime);
-
-  // 3. Shader Atmospheric Forwarding
-  Shader shadowShader = m_engine->GetRenderer().GetShadowShader();
-  Shader skyShader = m_engine->GetRenderer().GetSkyShader();
-
-  dayNight.ApplyToShaders(shadowShader, skyShader);
-
-  const auto &weatherProf = weatherSys.GetActiveProfile();
-  Vector4 dimmedSun = Vector4Scale(dayNight.GetCurrentLighting().lightColor,
-                                   weatherProf.sunDimFactor);
-  int lightColLoc = GetShaderLocation(shadowShader, "lightColor");
-  if (lightColLoc != -1) {
-    SetShaderValue(shadowShader, lightColLoc, &dimmedSun, SHADER_UNIFORM_VEC4);
-  }
-
-  if (skyShader.id > 0) {
-    int covLoc = GetShaderLocation(skyShader, "u_cloudCover");
-    if (covLoc != -1)
-      SetShaderValue(skyShader, covLoc, &weatherProf.cloudCover,
-                     SHADER_UNIFORM_FLOAT);
-
-    int falLoc = GetShaderLocation(skyShader, "u_cloudFalloff");
-    if (falLoc != -1)
-      SetShaderValue(skyShader, falLoc, &weatherProf.cloudFalloff,
-                     SHADER_UNIFORM_FLOAT);
-
-    int fogLoc = GetShaderLocation(skyShader, "u_fogDensity");
-    if (fogLoc != -1)
-      SetShaderValue(skyShader, fogLoc, &weatherProf.fogDensity,
-                     SHADER_UNIFORM_FLOAT);
-
-    int horLoc = GetShaderLocation(skyShader, "u_horizonColor");
-    if (horLoc != -1) {
-      Vector3 blendedHor =
-          Vector3Multiply(dayNight.GetCurrentLighting().equatorColor,
-                          weatherProf.horizonHazeTint);
-      SetShaderValue(skyShader, horLoc, &blendedHor, SHADER_UNIFORM_VEC3);
-    }
-  }
 }
 
 void VolumetricCloudsScene::Draw3D() {

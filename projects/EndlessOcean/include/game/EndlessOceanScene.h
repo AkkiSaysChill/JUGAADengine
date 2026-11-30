@@ -40,6 +40,7 @@ public:
 
   void Initialize(Engine *engine) override;
   void Update(float deltaTime) override;
+  void DrawOpaque3D() override;
   void Draw3D() override;
   void Draw() override;
   void Shutdown() override;

@@ -25,6 +25,7 @@ uniform vec3 u_groundColor;
 // Weather & Distant Fog Uniforms
 uniform float u_fogDensity;
 uniform vec3  u_fogColor;
+uniform int   u_skipDistantFog;
 
 // Dynamic Engine Lights (Point + Spot)
 #define MAX_LIGHTS 16
@@ -89,20 +90,48 @@ void main()
     projCoords = projCoords * 0.5 + 0.5;
 
     float shadow = 0.0;
-    if (projCoords.z <= 1.0)
+    if (projCoords.x >= 0.0 && projCoords.x <= 1.0 &&
+        projCoords.y >= 0.0 && projCoords.y <= 1.0 &&
+        projCoords.z >= 0.0 && projCoords.z <= 1.0)
     {
-        float bias = max(0.003 * (1.0 - NdotL), 0.0005);
-        vec2 texelSize = 1.0 / vec2(float(shadowMapResolution));
-        
-        for (int x = -1; x <= 1; ++x)
+        // Calibrated for 2000-unit orthographic depth range (~0.24m to ~1.30m)
+        float bias = max(0.00065 * (1.0 - NdotL), 0.00012);
+        float res = float(shadowMapResolution);
+        vec2 texelSize = 1.0 / vec2(res);
+
+        // Sub-texel weighted 5x5 PCF: continuous compact-support weights (R = 2.5 texels)
+        // eliminate GL_NEAREST stair-stepping while keeping shadow edges tight.
+        vec2 texelPos = projCoords.xy * res - 0.5;
+        vec2 centerTexel = floor(texelPos + 0.5);
+        vec2 f = texelPos - centerTexel;
+        vec2 baseUV = (centerTexel + 0.5) * texelSize;
+
+        float wx[5];
+        float wy[5];
+        for (int i = 0; i < 5; ++i)
         {
-            for (int y = -1; y <= 1; ++y)
+            float dx = float(i - 2) - f.x;
+            float dy = float(i - 2) - f.y;
+            float tx = max(0.0, 1.0 - (dx * dx) / 6.25);
+            float ty = max(0.0, 1.0 - (dy * dy) / 6.25);
+            wx[i] = tx * tx * tx;
+            wy[i] = ty * ty * ty;
+        }
+
+        float totalWeight = 0.0;
+        for (int x = -2; x <= 2; ++x)
+        {
+            float wX = wx[x + 2];
+            for (int y = -2; y <= 2; ++y)
             {
-                float pcfDepth = texture(shadowMap, projCoords.xy + vec2(x, y) * texelSize).r;
-                shadow += (projCoords.z - bias > pcfDepth) ? 1.0 : 0.0;
+                float w = wX * wy[y + 2];
+                vec2 sampleUV = baseUV + vec2(float(x), float(y)) * texelSize;
+                float pcfDepth = texture(shadowMap, sampleUV).r;
+                shadow += w * ((projCoords.z - bias > pcfDepth) ? 1.0 : 0.0);
+                totalWeight += w;
             }
         }
-        shadow /= 9.0;
+        shadow /= max(totalWeight, 0.0001);
     }
 
     // 4. Ambient GI & Grazing Fresnel Rim
@@ -143,7 +172,9 @@ void main()
 
     // 6. Distant Atmospheric Haze + Dynamic Weather Fog
     float dist = length(viewPos - fragPosition);
-    float distantFog = smoothstep(DISTANT_FOG_START, DISTANT_FOG_END, dist) * 0.85;
+    float distantFog = (u_skipDistantFog == 0)
+                           ? (smoothstep(DISTANT_FOG_START, DISTANT_FOG_END, dist) * 0.85)
+                           : 0.0;
 
     float weatherFog = 0.0;
     if (u_fogDensity > 0.00001)

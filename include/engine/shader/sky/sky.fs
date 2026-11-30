@@ -10,6 +10,8 @@ uniform vec3 u_horizonColor;
 uniform float u_cloudCover;
 uniform float u_cloudFalloff;
 uniform float u_fogDensity;
+uniform int u_isNight;
+uniform int u_render2DClouds;
 
 // Camera Uniforms
 uniform vec3 u_cameraPos;
@@ -113,28 +115,30 @@ vec3 Sky(in vec3 ro, in vec3 rd, in vec3 celDir, bool isNight) {
 
     // 3. Dynamic Clouds Layer
     if (rd.y > 0.015) {
-        vec2 domeUV = (rd.xz / (rd.y + 0.35)) * 1.15;
-        vec2 wind = vec2(iTime * 0.035, iTime * 0.018);
-        vec2 p = domeUV - wind;
+        if (u_render2DClouds != 0) {
+            vec2 domeUV = (rd.xz / (rd.y + 0.35)) * 1.15;
+            vec2 wind = vec2(iTime * 0.035, iTime * 0.018);
+            vec2 p = domeUV - wind;
 
-        float density = fbm(p);
-        float puffs   = fbm(p * 2.2 + vec2(1.7, 4.3));
-        float totalNoise = density + puffs * 0.45;
+            float density = fbm(p);
+            float puffs   = fbm(p * 2.2 + vec2(1.7, 4.3));
+            float totalNoise = density + puffs * 0.45;
 
-        // Map u_cloudCover (0.1 -> 0.95) to shift coverage smoothly
-        // Higher u_cloudCover lowers the lower bound, covering more of the dome
-        float lowerThreshold = mix(0.25, -0.22, clamp(u_cloudCover, 0.0, 1.0));
-        float upperThreshold = lowerThreshold + mix(0.45, 0.25, clamp(u_cloudFalloff, 0.0, 1.0));
-        float clouds = smoothstep(lowerThreshold, upperThreshold, totalNoise);
+            // Map u_cloudCover (0.1 -> 0.95) to shift coverage smoothly
+            // Higher u_cloudCover lowers the lower bound, covering more of the dome
+            float lowerThreshold = mix(0.25, -0.22, clamp(u_cloudCover, 0.0, 1.0));
+            float upperThreshold = lowerThreshold + mix(0.45, 0.25, clamp(u_cloudFalloff, 0.0, 1.0));
+            float clouds = smoothstep(lowerThreshold, upperThreshold, totalNoise);
 
-        float sunFacing = clamp(dot(vec3(rd.x, 0.3, rd.z), celDir) * 0.5 + 0.5, 0.0, 1.0);
-        
-        vec3 cloudHighlight = isNight ? vec3(0.20, 0.24, 0.32) : mix(vec3(1.0, 0.65, 0.45), vec3(1.00, 0.99, 0.96), clamp(celDir.y * 3.0, 0.0, 1.0));
-        vec3 cloudShadow    = isNight ? vec3(0.05, 0.06, 0.10) : mix(vec3(0.35, 0.28, 0.35), vec3(0.62, 0.69, 0.82), clamp(celDir.y * 2.0, 0.0, 1.0));
-        vec3 cloudColor     = mix(cloudShadow, cloudHighlight, sunFacing * 0.45 + density * 0.55);
+            float sunFacing = clamp(dot(vec3(rd.x, 0.3, rd.z), celDir) * 0.5 + 0.5, 0.0, 1.0);
+            
+            vec3 cloudHighlight = isNight ? vec3(0.20, 0.24, 0.32) : mix(vec3(1.0, 0.65, 0.45), vec3(1.00, 0.99, 0.96), clamp(celDir.y * 3.0, 0.0, 1.0));
+            vec3 cloudShadow    = isNight ? vec3(0.05, 0.06, 0.10) : mix(vec3(0.35, 0.28, 0.35), vec3(0.62, 0.69, 0.82), clamp(celDir.y * 2.0, 0.0, 1.0));
+            vec3 cloudColor     = mix(cloudShadow, cloudHighlight, sunFacing * 0.45 + density * 0.55);
 
-        float horizonFade = smoothstep(0.015, 0.16, rd.y);
-        skyCol = mix(skyCol, cloudColor, clouds * horizonFade * 0.94);
+            float horizonFade = smoothstep(0.015, 0.16, rd.y);
+            skyCol = mix(skyCol, cloudColor, clouds * horizonFade * 0.94);
+        }
 
         // Blanket sky with fog color when fog is dense
         float fogStrength = clamp(u_fogDensity * 1500.0, 0.0, 0.85);
@@ -161,8 +165,8 @@ void main() {
 
     vec3 celDir = normalize(u_lightDir);
     if (length(celDir) < 0.01) celDir = vec3(0.0, 1.0, 0.0);
-    bool isNight = (celDir.y < 0.0);
-    vec3 skyTargetDir = isNight ? -celDir : celDir;
+    bool isNight = (u_isNight != 0) || (celDir.y < 0.0);
+    vec3 skyTargetDir = (celDir.y < 0.0) ? -celDir : celDir;
 
     vec3 col = Sky(u_cameraPos, rd, skyTargetDir, isNight);
     finalColor = vec4(col, 1.0);

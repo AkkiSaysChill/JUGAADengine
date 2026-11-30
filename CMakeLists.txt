@@ -109,8 +109,8 @@ add_subdirectory(tools/asset_bundler)
 
 # --- Game Projects ---
 # add_subdirectory(projects/SheepRace)
-# add_subdirectory(projects/WuShangClan)
-# add_subdirectory(projects/TheFresnelEffect)
+add_subdirectory(projects/WuShangClan)
+add_subdirectory(projects/TheFresnelEffect)
 add_subdirectory(projects/BudgetFlightSimulator)
 add_subdirectory(projects/EndlessOcean)
 add_subdirectory(projects/VolumetricClouds)
