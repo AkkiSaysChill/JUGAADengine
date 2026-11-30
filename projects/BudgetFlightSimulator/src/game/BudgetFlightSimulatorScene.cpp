@@ -1374,6 +1374,30 @@ void BudgetFlightSimulatorScene::Update(float deltaTime) {
   m_flightCamera.Update(m_aircraft, deltaTime);
   Camera3D flyCam = m_flightCamera.GetRaylibCamera();
 
+  auto &fog = m_engine->GetRenderer().Fog;
+  fog.nearPlane = 2.0f;
+  fog.farPlane = 15000.0f;
+  fog.baseHeight = -10.0f;
+
+  // Scale density up for dense fog weather
+  fog.density = weatherProf.fogDensity;
+
+  // Match the overcast sky horizon color
+  fog.color = Vector3Multiply(dayNight.GetCurrentLighting().equatorColor,
+                              weatherProf.horizonHazeTint);
+
+  // Pull the hard cutoff closer when weather fog is heavy (hides that distant
+  // mountain)
+  if (weatherProf.fogDensity > 0.001f) {
+    fog.startDist = 150.0f;
+    fog.endDist = 900.0f;
+    fog.heightFalloff = 0.002f; // Keep fog thick even at 211m altitude
+  } else {
+    fog.startDist = 1800.0f;
+    fog.endDist = 9500.0f;
+    fog.heightFalloff = 0.004f;
+  }
+
   if (m_cinematicMode && !s_photoMode) {
     Vector3 pFwd = m_aircraft.GetForward();
     Vector3 pUp = m_aircraft.GetUp();
@@ -1968,18 +1992,11 @@ void BudgetFlightSimulatorScene::Draw3D() {
   Camera3D flyCam = m_engine->GetCamera();
   Shader shadowShader = m_engine->GetRenderer().GetShadowShader();
 
+  // Frustum is applied centrally by Renderer::Render using
+  // Fog.nearPlane/farPlane
   rlEnableDepthTest();
   rlEnableDepthMask();
   rlEnableBackfaceCulling();
-
-  rlMatrixMode(RL_PROJECTION);
-  rlPushMatrix();
-  rlLoadIdentity();
-  double aspect = (double)GetScreenWidth() / (double)GetScreenHeight();
-  double top = 2.0 * tan(flyCam.fovy * 0.5 * DEG2RAD);
-  double right = top * aspect;
-  rlFrustum(-right, right, -top, top, 2.0, 15000.0);
-  rlMatrixMode(RL_MODELVIEW);
 
   if (m_modelLoaded &&
       (!m_missionManager.IsFailed() || m_aircraft.health > 0.0f)) {
@@ -2057,10 +2074,6 @@ void BudgetFlightSimulatorScene::Draw3D() {
   rlEnableDepthTest();
   rlEnableDepthMask();
   rlEnableBackfaceCulling();
-
-  rlMatrixMode(RL_PROJECTION);
-  rlPopMatrix();
-  rlMatrixMode(RL_MODELVIEW);
 }
 
 void BudgetFlightSimulatorScene::DrawUIString(const char *text, float posX,

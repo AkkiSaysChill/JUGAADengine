@@ -18,21 +18,34 @@ uniform float u_shininess;
 uniform float u_specularStrength;
 
 // Unity Tri-Color Gradient Ambient
-uniform vec3 u_skyColor;      // e.g. vec3(0.35, 0.55, 0.85)
-uniform vec3 u_equatorColor;  // e.g. vec3(0.50, 0.55, 0.60)
-uniform vec3 u_groundColor;   // e.g. vec3(0.12, 0.10, 0.08)
+uniform vec3 u_skyColor;
+uniform vec3 u_equatorColor;
+uniform vec3 u_groundColor;
 
 // Weather & Distant Fog Uniforms
-uniform float u_fogDensity;   // Driven by WeatherSystem (0.0 for clear, ~0.0018 for dense fog)
-uniform vec3  u_fogColor;     // Horizon haze color from DayNightCycle + WeatherSystem
+uniform float u_fogDensity;
+uniform vec3  u_fogColor;
+
+// Dynamic Engine Lights (Point + Spot)
+#define MAX_LIGHTS 16
+struct DynamicLight {
+    int   type;        // 0 = POINT, 1 = SPOT
+    vec3  position;
+    vec3  direction;
+    vec3  color;
+    float intensity;
+    float radius;
+    float innerCutoff;
+    float outerCutoff;
+};
+uniform int u_lightCount;
+uniform DynamicLight u_lights[MAX_LIGHTS];
 
 out vec4 finalColor;
 
-// Far-distance atmospheric haze bounds (always active for horizon blending)
 const float DISTANT_FOG_START = 1800.0;
 const float DISTANT_FOG_END   = 9500.0;
 
-// Unity Tri-Color GI Ambient model
 vec3 CalculateAmbientGI(vec3 normal)
 {
     float up = normal.y;
@@ -43,7 +56,6 @@ vec3 CalculateAmbientGI(vec3 normal)
     }
 }
 
-// Schlick Fresnel Rim
 float CalculateFresnel(vec3 normal, vec3 viewDir, float F0)
 {
     float NdotV = max(dot(normal, viewDir), 0.0);
@@ -57,7 +69,7 @@ void main()
     vec3 viewDir = normalize(viewPos - fragPosition);
     vec3 l = normalize(-lightDir);
 
-    // 1. Direct Lambertian Diffuse (Smooth energy conservation)
+    // 1. Direct Lambertian Diffuse
     float NdotL = max(dot(normal, l), 0.0);
     vec3 directDiffuse = lightColor.rgb * NdotL;
 
@@ -101,16 +113,38 @@ void main()
     vec3 litColor = (ambientGI + (1.0 - shadow) * directDiffuse) * texelColor.rgb;
     litColor += ((1.0 - shadow) * specular) + (fresnelRim * u_skyColor * 0.2);
 
+    // 5.5. Dynamic Engine Lights (Lantern, Flashlight, Streetlight, Bulb)
+    for (int i = 0; i < u_lightCount && i < MAX_LIGHTS; i++)
+    {
+        vec3 toLight = u_lights[i].position - fragPosition;
+        float distToLight = length(toLight);
+        if (distToLight >= u_lights[i].radius) continue;
+
+        vec3 L = toLight / max(distToLight, 0.0001);
+        float diff = max(dot(normal, L) * 0.75 + 0.25, 0.0);
+
+        float atten = clamp(1.0 - (distToLight / u_lights[i].radius), 0.0, 1.0);
+        atten = atten * atten;
+
+        float spotFactor = 1.0;
+        if (u_lights[i].type == 1)
+        {
+            float theta = dot(L, normalize(-u_lights[i].direction));
+            float eps = max(u_lights[i].innerCutoff - u_lights[i].outerCutoff, 0.001);
+            spotFactor = clamp((theta - u_lights[i].outerCutoff) / eps, 0.0, 1.0);
+        }
+
+        litColor += texelColor.rgb * u_lights[i].color *
+                    (diff * atten * spotFactor * u_lights[i].intensity);
+    }
+
     // Linear-to-sRGB Gamma Correction
     vec3 finalRGB = pow(litColor, vec3(1.0 / 2.2));
 
     // 6. Distant Atmospheric Haze + Dynamic Weather Fog
     float dist = length(viewPos - fragPosition);
-
-    // Subtle far-distance horizon fade (always on)
     float distantFog = smoothstep(DISTANT_FOG_START, DISTANT_FOG_END, dist) * 0.85;
 
-    // Dense weather fog (exponential-squared, driven by u_fogDensity)
     float weatherFog = 0.0;
     if (u_fogDensity > 0.00001)
     {

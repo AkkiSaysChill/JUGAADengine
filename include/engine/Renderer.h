@@ -7,6 +7,19 @@
 
 using Draw3DCallback = std::function<void()>;
 
+struct FogSettings {
+  float density = 0.0002f;            // Controlled by WeatherSystem or manually
+  Vector3 color = {0.0f, 0.0f, 0.0f}; // {0,0,0} = auto-use sky equator color
+  float heightFalloff = 0.004f; // 0.0 = uniform, higher = hugs ground/ocean
+  float baseHeight = 0.0f;      // Sea level / floor Y
+  float startDist = 1800.0f;    // Where distant hiding begins
+  float endDist = 9500.0f;      // Where distant objects are 100% hidden
+  float sunScatter = 0.35f;     // Volumetric sun glow in mist
+  float maxHeight = 1400.0f;
+  float nearPlane = 2.0f;
+  float farPlane = 15000.0f;
+};
+
 class Renderer {
 public:
   Renderer(int screenWidth, int screenHeight,
@@ -30,8 +43,10 @@ public:
   Shader GetSkyShader() const { return m_skyShader; }
 
   bool VolumetricCloudsActive = false;
+  FogSettings Fog;
 
 private:
+  Shader m_fogShader;
   Shader m_shadowShader;
   Shader m_skyShader;
   RenderTexture2D m_shadowMap;

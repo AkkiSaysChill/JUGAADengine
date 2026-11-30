@@ -1,0 +1,51 @@
+<ItemDatabase>
+  <Items>
+    <Item id="wood" name="Wooden Planks" type="MATERIAL" space="1" stackSize="3" unique="0" scale="1.4"
+          model="wooden_plank_pile.glb" description="Salvaged wooden planks for tools, hull repair, and structures." />
+    <Item id="scrap_metal" name="Scrap Metal" type="MATERIAL" space="1" stackSize="3" unique="0" scale="1.4"
+          model="scrap_metal_pile.glb" description="Rusted metal plates and salvage hardware." />
+    <Item id="fiber" name="Fiber Bundle" type="MATERIAL" space="1" stackSize="3" unique="0" scale="1.4"
+          model="fiber_bundle.glb" description="Tough plant fibers used for bindings, rope work, and bandages." />
+    <Item id="rope" name="Rope Pile" type="MATERIAL" space="1" stackSize="3" unique="0" scale="1.4"
+          model="rope_pile.glb" description="Braided cordage for rigging and tool assemblies." />
+    <Item id="alcohol" name="Isopropyl Alcohol" type="MATERIAL" space="1" stackSize="3" unique="0" scale="1.2"
+          model="isopropyl_alcohol_bottle.glb" description="High-purity alcohol bottle; currently kept as a supply item." />
+
+    <Item id="axe" name="Axe" type="MELEE" space="1" stackSize="1" unique="1" scale="1.4"
+          model="low_poly_axe.glb" description="Unique salvage axe. Equip to chop island trees for wooden planks." />
+    <Item id="fishing_rod" name="Fishing Rod" type="TOOL" space="1" stackSize="1" unique="1" scale="1.4"
+          model="fishing_rod.glb" description="Unique rod crafted on the Tools Bench." />
+    <Item id="ship_spare_part" name="Ship Spare Part" type="MATERIAL" space="1" stackSize="2" unique="0" repairAmount="100" scale="1.4"
+          model="ship_spare_part.glb" description="Use aboard or near the ship to restore 100 hull HP (max 500)." />
+    <Item id="bandage" name="First-Aid Bandage" type="CONSUMABLE" space="1" stackSize="3" unique="0" healAmount="35" scale="1.2"
+          model="first_aid_bandage.glb" description="Use to restore health. Crafted only on the Medical Bench." />
+            <Item id="flashlight" name="Flashlight" type="TOOL" space="1" stackSize="1" unique="1" scale="1.0"
+          model="flash_light.glb" description="Unique handheld flashlight. Equip and press [F] to toggle beam." />
+  </Items>
+
+  <Recipes>
+    <!-- Tools Bench -->
+    <Recipe resultId="axe" resultCount="1" station="wb_tools">
+      <Ingredient id="scrap_metal" count="2" />
+      <Ingredient id="wood" count="2" />
+      <Ingredient id="fiber" count="1" />
+    </Recipe>
+    <Recipe resultId="fishing_rod" resultCount="1" station="wb_tools">
+      <Ingredient id="wood" count="2" />
+      <Ingredient id="fiber" count="2" />
+      <Ingredient id="rope" count="1" />
+    </Recipe>
+
+    <!-- Ship Repair Bench -->
+    <Recipe resultId="ship_spare_part" resultCount="1" station="wb_ship">
+      <Ingredient id="scrap_metal" count="3" />
+      <Ingredient id="wood" count="2" />
+      <Ingredient id="rope" count="1" />
+    </Recipe>
+
+    <!-- Medical Bench -->
+    <Recipe resultId="bandage" resultCount="1" station="wb_medical">
+      <Ingredient id="fiber" count="2" />
+    </Recipe>
+  </Recipes>
+</ItemDatabase>
