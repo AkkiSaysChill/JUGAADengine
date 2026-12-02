@@ -9,6 +9,7 @@
 #include <memory>
 
 void RegisterGameScenes(Engine &engine) {
+  engine.m_engineTools = true;
   auto &sceneManager = engine.GetSceneManager();
 
   // Register scenes

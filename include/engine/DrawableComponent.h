@@ -22,8 +22,12 @@ public:
   void SetShadingPolicy(ShadingPolicy policy) { m_shadingPolicy = policy; }
   ShadingPolicy GetShadingPolicy() const { return m_shadingPolicy; }
 
+  BoundingBox GetLocalBoundingBox();
+
 private:
   Model m_model;
   bool m_shouldUnload;
   ShadingPolicy m_shadingPolicy = ShadingPolicy::DEFAULT_LIT;
+  bool m_boundsCached = false;
+  BoundingBox m_cachedBounds = {};
 };

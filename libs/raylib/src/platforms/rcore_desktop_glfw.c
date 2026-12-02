@@ -1063,6 +1063,12 @@ void HideCursor(void)
 // Enables cursor (unlock cursor)
 void EnableCursor(void)
 {
+    if (g_jugaadCursorOverride)
+    {
+        g_jugaadSavedCursorHidden = false;
+        return;
+    }
+
     glfwSetInputMode(platform.handle, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
 
     // Set cursor position in the middle
@@ -1077,6 +1083,12 @@ void EnableCursor(void)
 // Disables cursor (lock cursor)
 void DisableCursor(void)
 {
+    if (g_jugaadCursorOverride)
+    {
+        g_jugaadSavedCursorHidden = true;
+        return;
+    }
+
     // Reset mouse position within the window area before disabling cursor
     SetMousePosition(CORE.Window.screen.width/2, CORE.Window.screen.height/2);
 

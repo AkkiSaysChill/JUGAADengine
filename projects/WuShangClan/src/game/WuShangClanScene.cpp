@@ -10,7 +10,6 @@
 #include "iostream"
 #include "raylib.h"
 #include "raymath.h"
-#include "rlImGui.h"
 #include <memory>
 
 WuShangClanScene::WuShangClanScene() : m_engine(nullptr) {}
@@ -21,8 +20,6 @@ void WuShangClanScene::Initialize(Engine *engine) {
 
   Scene3D::Initialize(engine);
   m_engine = engine;
-
-  m_logicEditor.Initialize(m_engine);
 
   auto &gameObjectManager = m_engine->GetGameObjectManager();
   auto &assetLoader = m_engine->GetAssetLoader();
@@ -248,16 +245,8 @@ void WuShangClanScene::Update(float deltaTime) {
       DisableCursor();
   }
 
-  if (IsKeyPressed(KEY_O)) {
-    m_logicEditor.ToggleEditor();
-  }
-
-  if (m_logicEditor.IsActive()) {
-    if (IsCursorHidden())
-      EnableCursor(); // Editor on -> Mouse Azaad
-  } else {
-    if (!IsCursorHidden())
-      DisableCursor(); // Editor off -> Mouse Lock
+  if (!m_levelEditor.IsActive() && !IsCursorHidden()) {
+    DisableCursor();
   }
 
   if (IsKeyPressed(KEY_P))
@@ -581,12 +570,7 @@ void WuShangClanScene::Draw() {
   m_arsenal->DrawHUD();
   m_chatSystem.DrawHUD();
 
-  rlImGuiBegin();
-
   m_levelEditor.Draw();
-  m_logicEditor.UpdateAndDraw();
-
-  rlImGuiEnd();
 }
 
 void WuShangClanScene::Shutdown() {

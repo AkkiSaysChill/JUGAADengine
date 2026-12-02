@@ -2,7 +2,6 @@
 
 #include "engine/LevelEditor.h"
 #include "engine/Scene3D.h"
-#include "engine/VisualLogicEditor.h"
 #include "engine/particleSystem.h"
 #include "game/ChatSystem.h"
 #include "game/weapon.h"
@@ -26,8 +25,6 @@ private:
   std::shared_ptr<Weapon> m_arsenal;
 
   LevelEditor m_levelEditor;
-
-  VisualLogicEditor m_logicEditor;
 
   ChatSystem m_chatSystem;
 

@@ -66,6 +66,7 @@ set(ENGINE_SOURCES
     src/engine/Engine.cpp
     src/engine/GameObjectManager.cpp
     src/engine/PhysicsComponent.cpp
+    src/engine/PhysicsDiagnostics.cpp
     src/engine/PhysicsSystem.cpp
     src/engine/PostProcessing.cpp
     src/engine/Renderer.cpp
@@ -75,11 +76,19 @@ set(ENGINE_SOURCES
     src/engine/particleSystem.cpp
     src/engine/PlayerProgress.cpp
     src/engine/AnimationComponent.cpp
+    src/engine/BulletDebugDrawer.cpp
     src/engine/Scene3D.cpp
     src/engine/Scene2D.cpp
     src/engine/levelEditor.cpp
     src/engine/TextManager.cpp
-    src/engine/VisualLogicEditor.cpp
+    src/engine/EngineTools.cpp
+    src/engine/LightingDiagnostics.cpp
+    src/engine/Profiler.cpp
+    src/engine/tools/LightingPanel.cpp
+    src/engine/tools/EnvironmentPanel.cpp
+    src/engine/tools/ProfilerPanel.cpp
+    src/engine/tools/PhysicsPanel.cpp
+    src/engine/tools/RendererPanel.cpp
     src/engine/DayNightCycle.cpp
     src/engine/WeatherSystem.cpp
 )
@@ -91,7 +100,6 @@ set(IMGUI_SOURCES
     libs/imgui/imgui_widgets.cpp
     libs/rlimgui/rlImGui.cpp
     libs/imguizmo/ImGuizmo.cpp
-    libs/imguizmo/GraphEditor.cpp
 )
 
 add_library(engine STATIC ${ENGINE_SOURCES} ${IMGUI_SOURCES})
@@ -116,7 +124,7 @@ add_subdirectory(projects/EndlessOcean)
 add_subdirectory(projects/VolumetricClouds)
 
 if(WIN32)
-    target_link_libraries(engine PUBLIC raylib opengl32 gdi32 winmm BulletDynamics BulletCollision LinearMath)
+    target_link_libraries(engine PUBLIC raylib opengl32 gdi32 winmm psapi BulletDynamics BulletCollision LinearMath)
 else()
     target_link_libraries(engine PUBLIC raylib BulletDynamics BulletCollision LinearMath)
 endif()

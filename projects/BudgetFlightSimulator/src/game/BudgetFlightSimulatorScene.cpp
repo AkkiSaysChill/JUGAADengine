@@ -1342,28 +1342,32 @@ void BudgetFlightSimulatorScene::Update(float deltaTime) {
   m_flightCamera.Update(m_aircraft, deltaTime);
   Camera3D flyCam = m_flightCamera.GetRaylibCamera();
 
-  auto &fog = m_engine->GetRenderer().Fog;
-  fog.nearPlane = 2.0f;
-  fog.farPlane = 15000.0f;
-  fog.baseHeight = -10.0f;
+  auto &renderer = m_engine->GetRenderer();
+  renderer.MarkSceneDrivenFog();
+  if (!renderer.FogManualOverride) {
+    auto &fog = renderer.Fog;
+    fog.nearPlane = 2.0f;
+    fog.farPlane = 15000.0f;
+    fog.baseHeight = -10.0f;
 
-  // Scale density up for dense fog weather
-  fog.density = weatherProf.fogDensity;
+    // Scale density up for dense fog weather
+    fog.density = weatherProf.fogDensity;
 
-  // Match the overcast sky horizon color
-  fog.color = Vector3Multiply(dayNight.GetCurrentLighting().equatorColor,
-                              weatherProf.horizonHazeTint);
+    // Match the overcast sky horizon color
+    fog.color = Vector3Multiply(dayNight.GetCurrentLighting().equatorColor,
+                                weatherProf.horizonHazeTint);
 
-  // Pull the hard cutoff closer when weather fog is heavy (hides that distant
-  // mountain)
-  if (weatherProf.fogDensity > 0.001f) {
-    fog.startDist = 150.0f;
-    fog.endDist = 900.0f;
-    fog.heightFalloff = 0.002f; // Keep fog thick even at 211m altitude
-  } else {
-    fog.startDist = 1800.0f;
-    fog.endDist = 9500.0f;
-    fog.heightFalloff = 0.004f;
+    // Pull the hard cutoff closer when weather fog is heavy (hides that distant
+    // mountain)
+    if (weatherProf.fogDensity > 0.001f) {
+      fog.startDist = 150.0f;
+      fog.endDist = 900.0f;
+      fog.heightFalloff = 0.002f; // Keep fog thick even at 211m altitude
+    } else {
+      fog.startDist = 1800.0f;
+      fog.endDist = 9500.0f;
+      fog.heightFalloff = 0.004f;
+    }
   }
 
   if (m_cinematicMode && !s_photoMode) {

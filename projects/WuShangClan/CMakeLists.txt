@@ -23,6 +23,10 @@ target_include_directories(WuShangClan_run PUBLIC
     "../../include"
 )
 
+file(GLOB_RECURSE WUSHANG_ENGINE_SHADERS CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/include/engine/shader/*"
+)
+
 # --- Asset Bundling ---
 add_custom_command(
     OUTPUT
@@ -36,7 +40,7 @@ add_custom_command(
     COMMAND asset_bundler ${CMAKE_SOURCE_DIR}/projects/WuShangClan/resources/arena ${CMAKE_BINARY_DIR}/levelDAT
     COMMAND asset_bundler ${CMAKE_SOURCE_DIR}/projects/WuShangClan/resources/bosses ${CMAKE_BINARY_DIR}/level001
     COMMAND asset_bundler ${CMAKE_SOURCE_DIR}/projects/WuShangClan/resources/weapon ${CMAKE_BINARY_DIR}/level002
-    DEPENDS asset_bundler
+    DEPENDS asset_bundler ${WUSHANG_ENGINE_SHADERS}
     COMMENT "Packing game assets (shaders, ui, skybox and maps)"
 )
 

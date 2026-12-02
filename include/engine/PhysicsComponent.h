@@ -35,6 +35,8 @@ public:
 
 class PhysicsComponent : public Component {
 public:
+    static constexpr int kUserIndexTag = 0x4A475043; // 'JGPC'
+
     PhysicsComponent(PhysicsSystem* physicsSystem, btCollisionShape* shape, PhysicsShapeType type, float mass, const Vector3& initialPosition, const Quaternion& initialRotation);
 
     virtual ~PhysicsComponent();
@@ -43,7 +45,7 @@ public:
     void DrawDebug();
 
     btRigidBody* GetRigidBody() { return m_rigidBody; }
-
+    const btCollisionShape* GetCollisionShape() const { return m_shape; }
 
     PhysicsShapeType GetShapeType() const { return m_shapeType; }
 
@@ -51,6 +53,7 @@ public:
     Quaternion GetRotation();
 
     void SetOwner(GameObject* owner) { m_owner = owner; }
+    GameObject* GetOwner() const { return m_owner; }
     virtual void OnCollision(PhysicsComponent* other) {}
 
 private:

@@ -2,17 +2,18 @@
 #include "engine/DrawableComponent.h"
 #include "engine/GameObjectManager.h"
 #include "engine/LightComponent.h"
+#include "engine/Profiler.h"
 #include "engine/asset_loader.hpp"
 #include "raylib.h"
 #include "raymath.h"
 #include "rlgl.h"
 #include <algorithm>
+#include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <string>
 #include <unordered_map>
-
-#define SHADOWMAP_RESOLUTION 4096
 
 RenderTexture2D LoadShadowmapRenderTexture(int width, int height);
 Image GenImageWhiteNoise(int width, int height);
@@ -84,6 +85,9 @@ struct SkyShaderLocations {
   int u_isNight = -1;
   int u_render2DClouds = -1;
   int u_fogDensity = -1;
+  int u_cloudDrift = -1;
+  int u_useCustomCloudDrift = -1;
+  int u_cloudOpacity = -1;
 };
 
 struct CloudShaderLocations {
@@ -104,6 +108,25 @@ struct CloudShaderLocations {
   int u_nearPlane = -1;
   int u_farPlane = -1;
   int depthTexture = -1;
+  int u_cloudDrift = -1;
+  int u_useCustomCloudDrift = -1;
+  int u_cloudMinY = -1;
+  int u_cloudMaxY = -1;
+  int u_cloudDensityScale = -1;
+  int u_cloudOpacity = -1;
+};
+
+struct WindShaderLocations {
+  int u_windEnabled = -1;
+  int u_windDir = -1;
+  int u_windTime = -1;
+  int u_windStrength = -1;
+  int u_windSpeed = -1;
+  int u_windTurbulence = -1;
+  int u_windGust = -1;
+  int u_windProfile = -1;
+  int u_windUseVertexMask = -1;
+  int u_windBaseOffset = -1;
 };
 
 struct FogShaderLocations {
@@ -134,6 +157,60 @@ struct FogShaderLocations {
 static SkyShaderLocations s_skyLocs;
 static CloudShaderLocations s_cloudLocs;
 static FogShaderLocations s_fogLocs;
+static LightingLocations s_vegetationLitLocs;
+static WindShaderLocations s_vegWindLocs;
+static WindShaderLocations s_vegDepthWindLocs;
+
+static void CacheWindLocations(Shader shader, WindShaderLocations &locs) {
+  locs.u_windEnabled = GetShaderLocation(shader, "u_windEnabled");
+  locs.u_windDir = GetShaderLocation(shader, "u_windDir");
+  locs.u_windTime = GetShaderLocation(shader, "u_windTime");
+  locs.u_windStrength = GetShaderLocation(shader, "u_windStrength");
+  locs.u_windSpeed = GetShaderLocation(shader, "u_windSpeed");
+  locs.u_windTurbulence = GetShaderLocation(shader, "u_windTurbulence");
+  locs.u_windGust = GetShaderLocation(shader, "u_windGust");
+  locs.u_windProfile = GetShaderLocation(shader, "u_windProfile");
+  locs.u_windUseVertexMask = GetShaderLocation(shader, "u_windUseVertexMask");
+  locs.u_windBaseOffset = GetShaderLocation(shader, "u_windBaseOffset");
+}
+
+static void UploadWindFrameUniforms(Shader shader,
+                                    const WindShaderLocations &locs,
+                                    const WindUniformData &data,
+                                    const float profileVec[4]) {
+  if (shader.id == 0)
+    return;
+  int enabled = data.enabled ? 1 : 0;
+  if (locs.u_windEnabled != -1)
+    SetShaderValue(shader, locs.u_windEnabled, &enabled, SHADER_UNIFORM_INT);
+  if (locs.u_windDir != -1) {
+    float dir[2] = {data.directionXZ.x, data.directionXZ.y};
+    SetShaderValue(shader, locs.u_windDir, dir, SHADER_UNIFORM_VEC2);
+  }
+  if (locs.u_windTime != -1)
+    SetShaderValue(shader, locs.u_windTime, &data.animationTime,
+                   SHADER_UNIFORM_FLOAT);
+  if (locs.u_windStrength != -1)
+    SetShaderValue(shader, locs.u_windStrength, &data.strength,
+                   SHADER_UNIFORM_FLOAT);
+  if (locs.u_windSpeed != -1)
+    SetShaderValue(shader, locs.u_windSpeed, &data.speed, SHADER_UNIFORM_FLOAT);
+  if (locs.u_windTurbulence != -1)
+    SetShaderValue(shader, locs.u_windTurbulence, &data.turbulence,
+                   SHADER_UNIFORM_FLOAT);
+  if (locs.u_windGust != -1)
+    SetShaderValue(shader, locs.u_windGust, &data.gust, SHADER_UNIFORM_FLOAT);
+  if (locs.u_windProfile != -1)
+    SetShaderValue(shader, locs.u_windProfile, profileVec, SHADER_UNIFORM_VEC4);
+  int maskFlag = 0;
+  if (locs.u_windUseVertexMask != -1)
+    SetShaderValue(shader, locs.u_windUseVertexMask, &maskFlag,
+                   SHADER_UNIFORM_INT);
+  if (locs.u_windBaseOffset != -1) {
+    float zeroOff[3] = {0.0f, 0.0f, 0.0f};
+    SetShaderValue(shader, locs.u_windBaseOffset, zeroOff, SHADER_UNIFORM_VEC3);
+  }
+}
 
 static void CacheSkyLocations(Shader shader, SkyShaderLocations &locs) {
   locs.iTime = GetShaderLocation(shader, "iTime");
@@ -152,6 +229,10 @@ static void CacheSkyLocations(Shader shader, SkyShaderLocations &locs) {
   locs.u_isNight = GetShaderLocation(shader, "u_isNight");
   locs.u_render2DClouds = GetShaderLocation(shader, "u_render2DClouds");
   locs.u_fogDensity = GetShaderLocation(shader, "u_fogDensity");
+  locs.u_cloudDrift = GetShaderLocation(shader, "u_cloudDrift");
+  locs.u_useCustomCloudDrift =
+      GetShaderLocation(shader, "u_useCustomCloudDrift");
+  locs.u_cloudOpacity = GetShaderLocation(shader, "u_cloudOpacity");
 }
 
 static void CacheCloudLocations(Shader shader, CloudShaderLocations &locs) {
@@ -172,6 +253,13 @@ static void CacheCloudLocations(Shader shader, CloudShaderLocations &locs) {
   locs.u_nearPlane = GetShaderLocation(shader, "u_nearPlane");
   locs.u_farPlane = GetShaderLocation(shader, "u_farPlane");
   locs.depthTexture = GetShaderLocation(shader, "depthTexture");
+  locs.u_cloudDrift = GetShaderLocation(shader, "u_cloudDrift");
+  locs.u_useCustomCloudDrift =
+      GetShaderLocation(shader, "u_useCustomCloudDrift");
+  locs.u_cloudMinY = GetShaderLocation(shader, "u_cloudMinY");
+  locs.u_cloudMaxY = GetShaderLocation(shader, "u_cloudMaxY");
+  locs.u_cloudDensityScale = GetShaderLocation(shader, "u_cloudDensityScale");
+  locs.u_cloudOpacity = GetShaderLocation(shader, "u_cloudOpacity");
 }
 
 static void CacheFogLocations(Shader shader, FogShaderLocations &locs) {
@@ -371,19 +459,42 @@ void Renderer::GatherLightingData(GameObjectManager &scene, Vector3 lightDir,
   outData.fogDensity = Fog.density;
   outData.fogColor = Fog.color;
 
+  const auto gatherStart = Profiler::Clock::now();
+
+  m_lightingStats = LightingFrameStats{};
+  m_lightingStats.maxSupportedLights = kMaxGatheredLights;
+  m_lightingStats.shadowMapResolution = m_shadowMapResolution;
+
   int count = 0;
   float time = (float)GetTime();
 
   for (const auto &obj : scene.GetGameObjects()) {
+    if (!obj)
+      continue;
     auto lightComp = obj->GetComponent<LightComponent>();
     if (!lightComp)
       continue;
 
+    m_lightingStats.lightComponentCount++;
+
     for (const auto &light : lightComp->lights) {
-      if (count >= 16)
-        break;
-      if (!light.enabled)
+      m_lightingStats.totalLightSources++;
+      if (light.type == LightType::SPOT) {
+        m_lightingStats.spotLightSources++;
+      } else {
+        m_lightingStats.pointLightSources++;
+      }
+
+      if (!light.enabled) {
+        m_lightingStats.disabledLightSources++;
         continue;
+      }
+
+      m_lightingStats.enabledLightSources++;
+      if (count >= kMaxGatheredLights) {
+        m_lightingStats.skippedOverLimitLights++;
+        continue;
+      }
 
       outData.lights[count].type = (int)light.type;
       outData.lights[count].position = light.GetWorldPosition(obj.get());
@@ -398,6 +509,17 @@ void Renderer::GatherLightingData(GameObjectManager &scene, Vector3 lightDir,
     }
   }
   outData.lightCount = count;
+  m_lightingStats.gatheredLights = count;
+  m_lightingStats.gatherCpuMs = std::chrono::duration<double, std::milli>(
+                                    Profiler::Clock::now() - gatherStart)
+                                    .count();
+
+  if (Profiler::Get().IsEnabled()) {
+    Profiler::Get().RecordLightingGather(
+        m_lightingStats.gatherCpuMs, m_lightingStats.totalLightSources,
+        m_lightingStats.enabledLightSources, m_lightingStats.gatheredLights,
+        m_lightingStats.skippedOverLimitLights);
+  }
 }
 
 void Renderer::ApplySharedLightingToShader(Shader shader,
@@ -407,8 +529,15 @@ void Renderer::ApplySharedLightingToShader(Shader shader,
 
   if (shader.id == m_defaultLitShader.id && s_defaultLitLocs.lightDir != -1) {
     ApplyLightingWithLocations(shader, s_defaultLitLocs, data,
-                               m_shadowMap.depth.id, SHADOWMAP_RESOLUTION,
+                               m_shadowMap.depth.id, m_shadowMapResolution,
                                false);
+    return;
+  }
+
+  if (shader.id == m_vegetationShader.id && s_vegetationLitLocs.lightDir != -1) {
+    ApplyLightingWithLocations(shader, s_vegetationLitLocs, data,
+                               m_shadowMap.depth.id, m_shadowMapResolution,
+                               true);
     return;
   }
 
@@ -420,7 +549,7 @@ void Renderer::ApplySharedLightingToShader(Shader shader,
   }
 
   ApplyLightingWithLocations(shader, it->second, data, m_shadowMap.depth.id,
-                             SHADOWMAP_RESOLUTION);
+                             m_shadowMapResolution);
 }
 
 static Matrix ComputeModelWorldTransform(const Model &model,
@@ -684,10 +813,15 @@ Renderer::Renderer(int screenWidth, int screenHeight,
     m_defaultLitShader = m_shadowShader;
     CacheLightingLocations(m_defaultLitShader, s_defaultLitLocs);
 
-    int shadowMapResolution = SHADOWMAP_RESOLUTION;
+    int shadowMapResolution = m_shadowMapResolution;
     SetShaderValue(m_shadowShader,
                    GetShaderLocation(m_shadowShader, "shadowMapResolution"),
                    &shadowMapResolution, SHADER_UNIFORM_INT);
+    int zeroWind = 0;
+    if (int loc = GetShaderLocation(m_shadowShader, "u_windEnabled");
+        loc != -1) {
+      SetShaderValue(m_shadowShader, loc, &zeroWind, SHADER_UNIFORM_INT);
+    }
   } else {
     m_defaultLitShader = {0};
     s_defaultLitLocs = {};
@@ -700,6 +834,41 @@ Renderer::Renderer(int screenWidth, int screenHeight,
   m_shadowDepthShader = LoadShaderFromAssets(
       assetLoader, "glsl330/shadow_depth.vs", "glsl330/shadow_depth.fs",
       "m_shadowDepthShader", false);
+  if (IsValidOwnedShader(m_shadowDepthShader)) {
+    int zeroWind = 0;
+    if (int loc = GetShaderLocation(m_shadowDepthShader, "u_windEnabled");
+        loc != -1) {
+      SetShaderValue(m_shadowDepthShader, loc, &zeroWind, SHADER_UNIFORM_INT);
+    }
+  }
+
+  m_vegetationShader = LoadShaderFromAssets(
+      assetLoader, "glsl330/shadowmap.vs", "glsl330/shadowmap.fs",
+      "m_vegetationShader", false);
+  if (IsValidOwnedShader(m_vegetationShader)) {
+    m_vegetationShader.locs[SHADER_LOC_VECTOR_VIEW] =
+        GetShaderLocation(m_vegetationShader, "viewPos");
+    CacheLightingLocations(m_vegetationShader, s_vegetationLitLocs);
+    CacheWindLocations(m_vegetationShader, s_vegWindLocs);
+    int shadowMapResolution = m_shadowMapResolution;
+    if (s_vegetationLitLocs.shadowMapResolution != -1) {
+      SetShaderValue(m_vegetationShader,
+                     s_vegetationLitLocs.shadowMapResolution,
+                     &shadowMapResolution, SHADER_UNIFORM_INT);
+    }
+  } else {
+    s_vegetationLitLocs = {};
+    s_vegWindLocs = {};
+  }
+
+  m_vegetationDepthShader = LoadShaderFromAssets(
+      assetLoader, "glsl330/shadow_depth.vs", "glsl330/shadow_depth.fs",
+      "m_vegetationDepthShader", false);
+  if (IsValidOwnedShader(m_vegetationDepthShader)) {
+    CacheWindLocations(m_vegetationDepthShader, s_vegDepthWindLocs);
+  } else {
+    s_vegDepthWindLocs = {};
+  }
 
   m_fogShader = LoadShaderFromAssets(
       assetLoader, nullptr, "glsl330/volumetric_fog.fs", "m_fogShader", false);
@@ -726,8 +895,8 @@ Renderer::Renderer(int screenWidth, int screenHeight,
                      TEXTURE_FILTER_BILINEAR); // Smooth upscale
   }
 
-  m_shadowMap =
-      LoadShadowmapRenderTexture(SHADOWMAP_RESOLUTION, SHADOWMAP_RESOLUTION);
+  m_shadowMap = LoadShadowmapRenderTexture(m_shadowMapResolution,
+                                           m_shadowMapResolution);
 
   Image noiseImage = GenImageWhiteNoise(64, 64);
   m_noiseTexture = LoadTextureFromImage(noiseImage);
@@ -752,10 +921,11 @@ Renderer::Renderer(int screenWidth, int screenHeight,
 }
 
 Renderer::~Renderer() {
-  Shader *ownedShaders[] = {&m_shadowShader,      &m_unlitShader,
-                            &m_shadowDepthShader, &m_fogShader,
-                            &m_cloudShader,       &m_skyShader};
-  unsigned int unloadedIds[6] = {0};
+  Shader *ownedShaders[] = {&m_shadowShader,          &m_unlitShader,
+                            &m_shadowDepthShader,     &m_vegetationShader,
+                            &m_vegetationDepthShader, &m_fogShader,
+                            &m_cloudShader,           &m_skyShader};
+  unsigned int unloadedIds[8] = {0};
   int unloadedCount = 0;
 
   for (Shader *shaderPtr : ownedShaders) {
@@ -779,6 +949,9 @@ Renderer::~Renderer() {
   m_defaultLitShader = {0};
 
   s_defaultLitLocs = {};
+  s_vegetationLitLocs = {};
+  s_vegWindLocs = {};
+  s_vegDepthWindLocs = {};
   s_skyLocs = {};
   s_cloudLocs = {};
   s_fogLocs = {};
@@ -795,6 +968,585 @@ Renderer::~Renderer() {
   UnloadRenderTargetSafe(m_reflectionTarget);
   UnloadRenderTargetSafe(m_cloudTarget);
   UnloadRenderTargetSafe(m_fogTarget);
+  UnloadRenderTargetSafe(m_previewTarget);
+
+  if (IsValidOwnedShader(m_depthVisShader)) {
+    UnloadShader(m_depthVisShader);
+    m_depthVisShader = {0};
+  }
+  if (IsValidOwnedShader(m_normalVisShader)) {
+    UnloadShader(m_normalVisShader);
+    m_normalVisShader = {0};
+  }
+}
+
+void Renderer::ResetDebugModes() {
+  WireframeMode = false;
+  ShowBoundingBoxes = false;
+  DebugView = DebugViewMode::None;
+  FogManualOverride = false;
+}
+
+Shader &Renderer::GetVegetationShader() {
+  return IsValidOwnedShader(m_vegetationShader) ? m_vegetationShader
+                                                : m_defaultLitShader;
+}
+
+Shader &Renderer::GetVegetationShadowDepthShader() {
+  return IsValidOwnedShader(m_vegetationDepthShader) ? m_vegetationDepthShader
+                                                     : m_shadowDepthShader;
+}
+
+bool Renderer::IsVegetationShaderLoaded() const {
+  return IsValidOwnedShader(m_vegetationShader);
+}
+
+void Renderer::SetWindUniformData(const WindUniformData &data) {
+  m_windData = data;
+}
+
+void Renderer::BeginVegetationCategory(VegetationWindCategory category,
+                                       bool inShadowPass, float customHeight,
+                                       bool hasVertexColorMask) {
+  Shader &targetShader =
+      inShadowPass ? m_vegetationDepthShader : m_vegetationShader;
+  if (!IsValidOwnedShader(targetShader)) {
+    return;
+  }
+  const WindShaderLocations &locs =
+      inShadowPass ? s_vegDepthWindLocs : s_vegWindLocs;
+
+  const int catIdx = static_cast<int>(category);
+  const int maskVal =
+      (hasVertexColorMask && VegetationWind.useVertexMaskWhenAvailable) ? 1 : 0;
+
+  int &cachedCat =
+      inShadowPass ? m_cachedVegCategoryDepth : m_cachedVegCategoryMain;
+  int &cachedMask = inShadowPass ? m_cachedVegMaskDepth : m_cachedVegMaskMain;
+
+  if (category != VegetationWindCategory::Custom && cachedCat == catIdx &&
+      cachedMask == maskVal) {
+    return;
+  }
+
+  float refH = VegetationWind.treeRefHeight;
+  float bend = VegetationWind.treeBend;
+  float flutter = VegetationWind.treeFlutter;
+  float grassFlag = 0.0f;
+
+  switch (category) {
+  case VegetationWindCategory::Bush:
+    refH = VegetationWind.bushRefHeight;
+    bend = VegetationWind.bushBend;
+    flutter = VegetationWind.bushFlutter;
+    grassFlag = 0.0f;
+    break;
+  case VegetationWindCategory::Grass:
+    refH = VegetationWind.grassRefHeight;
+    bend = VegetationWind.grassBend;
+    flutter = VegetationWind.grassFlutter;
+    grassFlag = 1.0f;
+    break;
+  case VegetationWindCategory::Custom:
+    refH = (customHeight > 0.25f) ? customHeight : VegetationWind.treeRefHeight;
+    bend = VegetationWind.treeBend;
+    flutter = VegetationWind.treeFlutter;
+    grassFlag = (refH <= 4.5f) ? 1.0f : 0.0f;
+    break;
+  case VegetationWindCategory::Tree:
+  default:
+    break;
+  }
+
+  const float profileVec[4] = {
+      refH, bend * VegetationWind.globalBendMultiplier,
+      flutter * VegetationWind.globalFlutterMultiplier, grassFlag};
+
+  if (locs.u_windProfile != -1) {
+    SetShaderValue(targetShader, locs.u_windProfile, profileVec,
+                   SHADER_UNIFORM_VEC4);
+  }
+  if (locs.u_windUseVertexMask != -1 && cachedMask != maskVal) {
+    SetShaderValue(targetShader, locs.u_windUseVertexMask, &maskVal,
+                   SHADER_UNIFORM_INT);
+  }
+
+  cachedCat = catIdx;
+  cachedMask = maskVal;
+}
+
+void Renderer::RecordVegetationDraw(uint64_t triangleCount) {
+  m_vegDrawCallsFrame++;
+  m_vegTrianglesFrame += triangleCount;
+}
+
+void Renderer::AdvanceCloudDrift(float deltaTime) {
+  const float dt = std::clamp(deltaTime, 0.0f, 0.25f);
+  Vector2 dir = Clouds.followWorldWind ? m_windData.directionXZ
+                                       : Clouds.manualDirectionXZ;
+  const float lenSq = dir.x * dir.x + dir.y * dir.y;
+  if (lenSq > 1.0e-6f) {
+    const float invLen = 1.0f / sqrtf(lenSq);
+    dir.x *= invLen;
+    dir.y *= invLen;
+  } else {
+    dir = {0.894f, 0.447f};
+  }
+
+  float windSpeedMult = Clouds.followWorldWind
+                            ? (m_windData.enabled
+                                   ? std::max(0.0f, m_windData.speed * 0.025f)
+                                   : 0.0f)
+                            : 0.039f;
+  const float speed = windSpeedMult * Clouds.speedMultiplier;
+  m_cloudDriftOffset.x += dir.x * speed * dt;
+  m_cloudDriftOffset.y += dir.y * speed * dt;
+  if (fabsf(m_cloudDriftOffset.x) > 10000.0f) {
+    m_cloudDriftOffset.x = fmodf(m_cloudDriftOffset.x, 1000.0f);
+  }
+  if (fabsf(m_cloudDriftOffset.y) > 10000.0f) {
+    m_cloudDriftOffset.y = fmodf(m_cloudDriftOffset.y, 1000.0f);
+  }
+}
+
+bool Renderer::SetCloudQualityDivisor(int divisor) {
+  if (divisor != 2 && divisor != 4 && divisor != 8) {
+    return false;
+  }
+  Clouds.resolutionDivisor = divisor;
+  const int safeW = std::max(1, GetScreenWidth());
+  const int safeH = std::max(1, GetScreenHeight());
+  const int cloudW = std::max(1, safeW / divisor);
+  const int cloudH = std::max(1, safeH / divisor);
+
+  if (IsValidColorRenderTarget(m_cloudTarget) &&
+      m_cloudTarget.texture.width == cloudW &&
+      m_cloudTarget.texture.height == cloudH) {
+    return true;
+  }
+
+  RenderTexture2D newCloudTarget = LoadValidatedColorRenderTexture(
+      cloudW, cloudH, "Volumetric Cloud Target (quality change)");
+  if (!IsValidColorRenderTarget(newCloudTarget)) {
+    return false;
+  }
+  SetTextureFilter(newCloudTarget.texture, TEXTURE_FILTER_BILINEAR);
+  UnloadRenderTargetSafe(m_cloudTarget);
+  m_cloudTarget = newCloudTarget;
+  return true;
+}
+
+void Renderer::ResetFogDefaults() { Fog = FogSettings{}; }
+
+bool Renderer::SetShadowMapResolution(int resolution) {
+  if (resolution != 512 && resolution != 1024 && resolution != 2048 &&
+      resolution != 4096) {
+    return false;
+  }
+  if (resolution == m_shadowMapResolution &&
+      IsValidDepthRenderTarget(m_shadowMap)) {
+    return true;
+  }
+
+  RenderTexture2D newShadowMap =
+      LoadShadowmapRenderTexture(resolution, resolution);
+  if (!IsValidDepthRenderTarget(newShadowMap)) {
+    return false;
+  }
+
+  UnloadRenderTargetSafe(m_shadowMap);
+  m_shadowMap = newShadowMap;
+  m_shadowMapResolution = resolution;
+  m_lightingStats.shadowMapResolution = resolution;
+  m_shadowMapNeedsClear = false;
+  m_shadowRenderedThisFrame = false;
+
+  if (IsValidOwnedShader(m_shadowShader) &&
+      s_defaultLitLocs.shadowMapResolution != -1) {
+    SetShaderValue(m_shadowShader, s_defaultLitLocs.shadowMapResolution,
+                   &m_shadowMapResolution, SHADER_UNIFORM_INT);
+  }
+  return true;
+}
+
+void Renderer::EnsureDebugResources() {
+  if (!m_debugShadersAttempted) {
+    m_debugShadersAttempted = true;
+
+    static const char *kDepthVisFS = R"GLSL(
+#version 330 core
+in vec2 fragTexCoord;
+out vec4 finalColor;
+uniform sampler2D texture0;
+uniform int u_isPerspective;
+uniform float u_nearPlane;
+uniform float u_farPlane;
+uniform float u_contrast;
+void main() {
+    float d = texture(texture0, fragTexCoord).r;
+    float vis = 0.0;
+    if (u_isPerspective != 0) {
+        float z = d * 2.0 - 1.0;
+        float linearZ = (2.0 * u_nearPlane * u_farPlane) /
+                        max(u_farPlane + u_nearPlane - z * (u_farPlane - u_nearPlane), 0.0001);
+        float normZ = clamp((linearZ - u_nearPlane) / max(u_farPlane - u_nearPlane, 0.001), 0.0, 1.0);
+        vis = pow(1.0 - normZ, max(u_contrast, 0.1));
+    } else {
+        vis = pow(clamp(d, 0.0, 1.0), max(u_contrast, 0.1));
+    }
+    finalColor = vec4(vec3(vis), 1.0);
+}
+)GLSL";
+
+    static const char *kNormalVisFS = R"GLSL(
+#version 330 core
+out vec4 finalColor;
+uniform vec2 iResolution;
+uniform vec3 u_cameraForward;
+uniform vec3 u_cameraUp;
+uniform vec3 u_cameraRight;
+uniform float u_cameraFovY;
+uniform float u_nearPlane;
+uniform float u_farPlane;
+uniform sampler2D depthTexture;
+
+float linearizeDepth(float d) {
+    float z = d * 2.0 - 1.0;
+    return (2.0 * u_nearPlane * u_farPlane) /
+           max(u_farPlane + u_nearPlane - z * (u_farPlane - u_nearPlane), 0.0001);
+}
+
+vec3 reconstructViewPos(vec2 uv, float rawDepth) {
+    vec2 ndc = uv * 2.0 - 1.0;
+    float aspect = iResolution.x / max(iResolution.y, 1.0);
+    float tanHalfFov = tan(u_cameraFovY * 0.5);
+    float linZ = linearizeDepth(rawDepth);
+    return vec3(ndc.x * aspect * tanHalfFov * linZ, ndc.y * tanHalfFov * linZ, linZ);
+}
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / max(iResolution, vec2(1.0));
+    float rawDepth = texture(depthTexture, uv).r;
+    if (rawDepth >= 0.99999) {
+        finalColor = vec4(0.05, 0.05, 0.07, 1.0);
+        return;
+    }
+    vec2 texel = 1.0 / max(iResolution, vec2(1.0));
+    float dX = texture(depthTexture, clamp(uv + vec2(texel.x, 0.0), 0.0, 1.0)).r;
+    float dY = texture(depthTexture, clamp(uv + vec2(0.0, texel.y), 0.0, 1.0)).r;
+    vec3 p0 = reconstructViewPos(uv, rawDepth);
+    vec3 px = reconstructViewPos(uv + vec2(texel.x, 0.0), (dX < 0.99999) ? dX : rawDepth);
+    vec3 py = reconstructViewPos(uv + vec2(0.0, texel.y), (dY < 0.99999) ? dY : rawDepth);
+    vec3 viewNormal = normalize(cross(px - p0, py - p0));
+    vec3 worldNormal = normalize(
+        u_cameraRight * viewNormal.x +
+        u_cameraUp * viewNormal.y -
+        u_cameraForward * viewNormal.z);
+    finalColor = vec4(worldNormal * 0.5 + 0.5, 1.0);
+}
+)GLSL";
+
+    m_depthVisShader = LoadShaderFromMemory(nullptr, kDepthVisFS);
+    if (IsValidOwnedShader(m_depthVisShader)) {
+      m_depthVisLocs.isPerspective =
+          GetShaderLocation(m_depthVisShader, "u_isPerspective");
+      m_depthVisLocs.nearPlane =
+          GetShaderLocation(m_depthVisShader, "u_nearPlane");
+      m_depthVisLocs.farPlane =
+          GetShaderLocation(m_depthVisShader, "u_farPlane");
+      m_depthVisLocs.contrast =
+          GetShaderLocation(m_depthVisShader, "u_contrast");
+    } else {
+      m_depthVisShader = {0};
+    }
+
+    m_normalVisShader = LoadShaderFromMemory(nullptr, kNormalVisFS);
+    if (IsValidOwnedShader(m_normalVisShader)) {
+      m_normalVisLocs.iResolution =
+          GetShaderLocation(m_normalVisShader, "iResolution");
+      m_normalVisLocs.u_cameraForward =
+          GetShaderLocation(m_normalVisShader, "u_cameraForward");
+      m_normalVisLocs.u_cameraUp =
+          GetShaderLocation(m_normalVisShader, "u_cameraUp");
+      m_normalVisLocs.u_cameraRight =
+          GetShaderLocation(m_normalVisShader, "u_cameraRight");
+      m_normalVisLocs.u_cameraFovY =
+          GetShaderLocation(m_normalVisShader, "u_cameraFovY");
+      m_normalVisLocs.u_nearPlane =
+          GetShaderLocation(m_normalVisShader, "u_nearPlane");
+      m_normalVisLocs.u_farPlane =
+          GetShaderLocation(m_normalVisShader, "u_farPlane");
+      m_normalVisLocs.depthTexture =
+          GetShaderLocation(m_normalVisShader, "depthTexture");
+    } else {
+      m_normalVisShader = {0};
+    }
+  }
+
+  if (m_previewTarget.id == 0) {
+    m_previewTarget =
+        LoadValidatedColorRenderTexture(320, 180, "Inspector Depth Preview");
+  }
+}
+
+void Renderer::DrawSceneBoundingBoxes(GameObjectManager &scene) {
+  for (const auto &obj : scene.GetGameObjects()) {
+    if (!obj)
+      continue;
+    if (auto drawable = obj->GetComponent<DrawableComponent>()) {
+      const Model &model = drawable->GetModel();
+      if (model.meshCount > 0 && model.meshes != nullptr) {
+        BoundingBox localBox = drawable->GetLocalBoundingBox();
+        Matrix world = ComputeModelWorldTransform(model, obj.get());
+        Vector3 corners[8] = {
+            {localBox.min.x, localBox.min.y, localBox.min.z},
+            {localBox.max.x, localBox.min.y, localBox.min.z},
+            {localBox.min.x, localBox.max.y, localBox.min.z},
+            {localBox.max.x, localBox.max.y, localBox.min.z},
+            {localBox.min.x, localBox.min.y, localBox.max.z},
+            {localBox.max.x, localBox.min.y, localBox.max.z},
+            {localBox.min.x, localBox.max.y, localBox.max.z},
+            {localBox.max.x, localBox.max.y, localBox.max.z},
+        };
+        Vector3 wMin = {FLT_MAX, FLT_MAX, FLT_MAX};
+        Vector3 wMax = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+        for (const Vector3 &c : corners) {
+          Vector3 wc = Vector3Transform(c, world);
+          wMin.x = std::min(wMin.x, wc.x);
+          wMin.y = std::min(wMin.y, wc.y);
+          wMin.z = std::min(wMin.z, wc.z);
+          wMax.x = std::max(wMax.x, wc.x);
+          wMax.y = std::max(wMax.y, wc.y);
+          wMax.z = std::max(wMax.z, wc.z);
+        }
+        DrawBoundingBox(BoundingBox{wMin, wMax}, LIME);
+        continue;
+      }
+    }
+    DrawBoundingBox(obj->GetBoundingBox(), YELLOW);
+  }
+}
+
+void Renderer::RenderDepthVisualization(Texture2D depthTex, bool isPerspective,
+                                        int outWidth, int outHeight) {
+  if (depthTex.id == 0 || outWidth <= 0 || outHeight <= 0) {
+    ClearBackground(BLACK);
+    return;
+  }
+  EnsureDebugResources();
+  if (!IsValidOwnedShader(m_depthVisShader)) {
+    ClearBackground(BLACK);
+    return;
+  }
+
+  int perspFlag = isPerspective ? 1 : 0;
+  float nearP = std::max(0.01f, DebugDepthNear);
+  float farP = std::max(nearP + 0.1f, DebugDepthFar);
+  float contrast = isPerspective ? 1.0f : DebugShadowContrast;
+
+  if (m_depthVisLocs.isPerspective != -1)
+    SetShaderValue(m_depthVisShader, m_depthVisLocs.isPerspective, &perspFlag,
+                   SHADER_UNIFORM_INT);
+  if (m_depthVisLocs.nearPlane != -1)
+    SetShaderValue(m_depthVisShader, m_depthVisLocs.nearPlane, &nearP,
+                   SHADER_UNIFORM_FLOAT);
+  if (m_depthVisLocs.farPlane != -1)
+    SetShaderValue(m_depthVisShader, m_depthVisLocs.farPlane, &farP,
+                   SHADER_UNIFORM_FLOAT);
+  if (m_depthVisLocs.contrast != -1)
+    SetShaderValue(m_depthVisShader, m_depthVisLocs.contrast, &contrast,
+                   SHADER_UNIFORM_FLOAT);
+
+  ClearBackground(BLACK);
+  BeginShaderMode(m_depthVisShader);
+  DrawTexturePro(
+      depthTex,
+      Rectangle{0.0f, 0.0f, (float)depthTex.width, -(float)depthTex.height},
+      Rectangle{0.0f, 0.0f, (float)outWidth, (float)outHeight},
+      Vector2{0.0f, 0.0f}, 0.0f, WHITE);
+  EndShaderMode();
+}
+
+void Renderer::RenderNormalVisualization(const Camera &camera, float nearPlane,
+                                         float farPlane) {
+  if (!IsValidColorRenderTarget(m_target)) {
+    ClearBackground(BLACK);
+    return;
+  }
+  EnsureDebugResources();
+  if (!IsValidOwnedShader(m_normalVisShader)) {
+    ClearBackground(BLACK);
+    return;
+  }
+
+  float sw = (float)GetScreenWidth();
+  float sh = (float)GetScreenHeight();
+  float res[2] = {sw, sh};
+  Vector3 camFwd =
+      Vector3Normalize(Vector3Subtract(camera.target, camera.position));
+  Vector3 camUp = Vector3Normalize(camera.up);
+  Vector3 camRight = Vector3Normalize(Vector3CrossProduct(camFwd, camUp));
+  camUp = Vector3Normalize(Vector3CrossProduct(camRight, camFwd));
+  float fovYRad = camera.fovy * DEG2RAD;
+
+  if (m_normalVisLocs.iResolution != -1)
+    SetShaderValue(m_normalVisShader, m_normalVisLocs.iResolution, res,
+                   SHADER_UNIFORM_VEC2);
+  if (m_normalVisLocs.u_cameraForward != -1)
+    SetShaderValue(m_normalVisShader, m_normalVisLocs.u_cameraForward, &camFwd,
+                   SHADER_UNIFORM_VEC3);
+  if (m_normalVisLocs.u_cameraUp != -1)
+    SetShaderValue(m_normalVisShader, m_normalVisLocs.u_cameraUp, &camUp,
+                   SHADER_UNIFORM_VEC3);
+  if (m_normalVisLocs.u_cameraRight != -1)
+    SetShaderValue(m_normalVisShader, m_normalVisLocs.u_cameraRight, &camRight,
+                   SHADER_UNIFORM_VEC3);
+  if (m_normalVisLocs.u_cameraFovY != -1)
+    SetShaderValue(m_normalVisShader, m_normalVisLocs.u_cameraFovY, &fovYRad,
+                   SHADER_UNIFORM_FLOAT);
+  if (m_normalVisLocs.u_nearPlane != -1)
+    SetShaderValue(m_normalVisShader, m_normalVisLocs.u_nearPlane, &nearPlane,
+                   SHADER_UNIFORM_FLOAT);
+  if (m_normalVisLocs.u_farPlane != -1)
+    SetShaderValue(m_normalVisShader, m_normalVisLocs.u_farPlane, &farPlane,
+                   SHADER_UNIFORM_FLOAT);
+
+  ClearBackground(BLACK);
+  BeginShaderMode(m_normalVisShader);
+  if (m_normalVisLocs.depthTexture != -1) {
+    SetShaderValueTexture(m_normalVisShader, m_normalVisLocs.depthTexture,
+                          m_target.depth);
+  }
+  DrawRectangle(0, 0, (int)sw, (int)sh, WHITE);
+  EndShaderMode();
+}
+
+void Renderer::RenderFullscreenColorTarget(RenderTexture2D target,
+                                           bool isPremultiplied) {
+  ClearBackground(BLACK);
+  if (!IsValidColorRenderTarget(target)) {
+    return;
+  }
+  if (isPremultiplied) {
+    rlSetBlendFactors(RL_ONE, RL_ZERO, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM);
+  }
+  DrawTexturePro(
+      target.texture,
+      Rectangle{0.0f, 0.0f, (float)target.texture.width,
+                -(float)target.texture.height},
+      Rectangle{0.0f, 0.0f, (float)GetScreenWidth(), (float)GetScreenHeight()},
+      Vector2{0.0f, 0.0f}, 0.0f, WHITE);
+  if (isPremultiplied) {
+    EndBlendMode();
+  }
+}
+
+RenderTargetInspectionInfo
+Renderer::GetRenderTargetInfo(RenderTargetId id) const {
+  RenderTargetInspectionInfo info{};
+  switch (id) {
+  case RenderTargetId::MainColor:
+    info.name = "Main Color";
+    info.width = m_target.texture.width;
+    info.height = m_target.texture.height;
+    info.format = m_target.texture.format;
+    info.isDepthOnly = false;
+    info.allocated = IsValidColorRenderTarget(m_target);
+    info.renderedThisFrame = m_mainRenderedThisFrame;
+    info.textureId = info.allocated ? m_target.texture.id : 0;
+    break;
+  case RenderTargetId::MainDepth:
+    info.name = "Main Depth";
+    info.width = m_target.depth.width;
+    info.height = m_target.depth.height;
+    info.format = m_target.depth.format;
+    info.isDepthOnly = true;
+    info.allocated = (m_target.id > 0 && m_target.depth.id > 0);
+    info.renderedThisFrame = m_mainRenderedThisFrame;
+    info.textureId = info.allocated ? m_target.depth.id : 0;
+    break;
+  case RenderTargetId::ShadowMap:
+    info.name = "Shadow Map";
+    info.width = m_shadowMap.depth.width;
+    info.height = m_shadowMap.depth.height;
+    info.format = m_shadowMap.depth.format;
+    info.isDepthOnly = true;
+    info.allocated = IsValidDepthRenderTarget(m_shadowMap);
+    info.renderedThisFrame = m_shadowRenderedThisFrame;
+    info.textureId = info.allocated ? m_shadowMap.depth.id : 0;
+    break;
+  case RenderTargetId::PlanarReflection:
+    info.name = "Planar Reflection";
+    info.width = m_reflectionTarget.texture.width;
+    info.height = m_reflectionTarget.texture.height;
+    info.format = m_reflectionTarget.texture.format;
+    info.isDepthOnly = false;
+    info.allocated = IsValidColorRenderTarget(m_reflectionTarget);
+    info.renderedThisFrame = m_reflectionRenderedThisFrame;
+    info.textureId = info.allocated ? m_reflectionTarget.texture.id : 0;
+    break;
+  case RenderTargetId::VolumetricClouds:
+    info.name = "Volumetric Clouds (1/4 Res)";
+    info.width = m_cloudTarget.texture.width;
+    info.height = m_cloudTarget.texture.height;
+    info.format = m_cloudTarget.texture.format;
+    info.isDepthOnly = false;
+    info.allocated = IsValidColorRenderTarget(m_cloudTarget);
+    info.renderedThisFrame = m_cloudRenderedThisFrame;
+    info.textureId = info.allocated ? m_cloudTarget.texture.id : 0;
+    break;
+  case RenderTargetId::VolumetricFog:
+    info.name = "Volumetric Fog";
+    info.width = m_fogTarget.texture.width;
+    info.height = m_fogTarget.texture.height;
+    info.format = m_fogTarget.texture.format;
+    info.isDepthOnly = false;
+    info.allocated = IsValidColorRenderTarget(m_fogTarget);
+    info.renderedThisFrame = m_fogRenderedThisFrame;
+    info.textureId = info.allocated ? m_fogTarget.texture.id : 0;
+    break;
+  default:
+    break;
+  }
+  return info;
+}
+
+Texture2D Renderer::GetRenderTargetPreviewTexture(RenderTargetId id) {
+  const RenderTargetInspectionInfo info = GetRenderTargetInfo(id);
+  if (!info.allocated) {
+    return Texture2D{0};
+  }
+
+  switch (id) {
+  case RenderTargetId::MainColor:
+    return m_target.texture;
+  case RenderTargetId::PlanarReflection:
+    return m_reflectionTarget.texture;
+  case RenderTargetId::VolumetricClouds:
+    return m_cloudTarget.texture;
+  case RenderTargetId::VolumetricFog:
+    return m_fogTarget.texture;
+  case RenderTargetId::MainDepth:
+  case RenderTargetId::ShadowMap: {
+    EnsureDebugResources();
+    if (!IsValidColorRenderTarget(m_previewTarget) ||
+        !IsValidOwnedShader(m_depthVisShader)) {
+      return Texture2D{0};
+    }
+    rlDrawRenderBatchActive();
+    BeginTextureMode(m_previewTarget);
+    RenderDepthVisualization(
+        (id == RenderTargetId::MainDepth) ? m_target.depth : m_shadowMap.depth,
+        (id == RenderTargetId::MainDepth), m_previewTarget.texture.width,
+        m_previewTarget.texture.height);
+    rlDrawRenderBatchActive();
+    EndTextureMode();
+    return m_previewTarget.texture;
+  }
+  default:
+    return Texture2D{0};
+  }
 }
 
 void Renderer::Render(GameObjectManager &scene, Camera &camera,
@@ -803,9 +1555,22 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
                       float specularStrength, float cloudCover,
                       float cloudFalloff, float lightCamOrthoSize,
                       Draw3DCallback extraDraw3D,
-                      Draw3DCallback extraOpaqueDraw3D) {
+                      Draw3DCallback extraOpaqueDraw3D,
+                      Draw3DCallback debugDraw3D) {
   camera.fovy = fov;
   lightDir = Vector3Normalize(lightDir);
+
+  m_shadowRenderedThisFrame = false;
+  m_mainRenderedThisFrame = false;
+  m_reflectionRenderedThisFrame = false;
+  m_cloudRenderedThisFrame = false;
+  m_fogRenderedThisFrame = false;
+  m_vegDrawCallsFrame = 0;
+  m_vegTrianglesFrame = 0;
+  m_cachedVegCategoryMain = -1;
+  m_cachedVegCategoryDepth = -1;
+  m_cachedVegMaskMain = -1;
+  m_cachedVegMaskDepth = -1;
 
   if (!IsValidOwnedShader(m_shadowShader) ||
       !IsValidColorRenderTarget(m_target)) {
@@ -830,6 +1595,21 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
   // Keep sky direction pointing toward the celestial body in the sky
   m_currentSkySunVector = Vector3Negate(lightDir);
 
+  // Upload shared wind uniforms once per frame to vegetation shaders
+  const float defaultTreeProfile[4] = {
+      VegetationWind.treeRefHeight,
+      VegetationWind.treeBend * VegetationWind.globalBendMultiplier,
+      VegetationWind.treeFlutter * VegetationWind.globalFlutterMultiplier,
+      0.0f};
+  if (IsValidOwnedShader(m_vegetationShader)) {
+    UploadWindFrameUniforms(m_vegetationShader, s_vegWindLocs, m_windData,
+                            defaultTreeProfile);
+  }
+  if (IsValidOwnedShader(m_vegetationDepthShader)) {
+    UploadWindFrameUniforms(m_vegetationDepthShader, s_vegDepthWindLocs,
+                            m_windData, defaultTreeProfile);
+  }
+
   // ── 1. SHADOW MAP PASS ───────────────────────────────────────
   constexpr float kShadowNearPlane = 1.0f;
   constexpr float kShadowFarPlane = 2001.0f;
@@ -846,7 +1626,7 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
   // Snap shadow target in light-space X/Y to shadow texel increments
   Vector3 shadowTarget = camera.target;
   if (lightCamOrthoSize > 0.001f) {
-    float texelWorldSize = lightCamOrthoSize / (float)SHADOWMAP_RESOLUTION;
+    float texelWorldSize = lightCamOrthoSize / (float)m_shadowMapResolution;
     float lightSpaceX = Vector3DotProduct(shadowTarget, lightRight);
     float lightSpaceY = Vector3DotProduct(shadowTarget, lightUp);
     float lightSpaceZ = Vector3DotProduct(shadowTarget, lightForward);
@@ -864,7 +1644,8 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
   Matrix lightProj = MatrixIdentity();
   Matrix lightViewProj = MatrixIdentity();
 
-  if (IsValidDepthRenderTarget(m_shadowMap)) {
+  if (ShadowsEnabled && IsValidDepthRenderTarget(m_shadowMap)) {
+    Profiler::Get().BeginRenderPass(RenderPassId::ShadowMap);
     Camera3D lightCam = {0};
     lightCam.target = shadowTarget;
     lightCam.position = Vector3Subtract(
@@ -886,7 +1667,20 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
     if (IsValidOwnedShader(m_shadowDepthShader)) {
       for (const auto &obj : scene.GetGameObjects()) {
         if (auto drawable = obj->GetComponent<DrawableComponent>()) {
-          DrawDrawableWithShader(drawable.get(), m_shadowDepthShader);
+          Shader depthShader = m_shadowDepthShader;
+          const Model &mdl = drawable->GetModel();
+          if (IsValidOwnedShader(m_vegetationShader) &&
+              IsValidOwnedShader(m_vegetationDepthShader) &&
+              mdl.materialCount > 0 && mdl.materials &&
+              mdl.materials[0].shader.id == m_vegetationShader.id) {
+            depthShader = m_vegetationDepthShader;
+            BeginVegetationCategory(VegetationWindCategory::Tree, true);
+            RecordVegetationDraw(mdl.meshCount > 0 && mdl.meshes
+                                     ? static_cast<uint64_t>(
+                                           mdl.meshes[0].triangleCount)
+                                     : 0);
+          }
+          DrawDrawableWithShader(drawable.get(), depthShader);
         }
       }
     } else {
@@ -901,9 +1695,21 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
     rlColorMask(true, true, true, true);
 
     lightViewProj = MatrixMultiply(lightView, lightProj);
+    m_shadowRenderedThisFrame = true;
+    m_shadowMapNeedsClear = true;
+    Profiler::Get().EndRenderPass(RenderPassId::ShadowMap);
+  } else if (m_shadowMapNeedsClear && IsValidDepthRenderTarget(m_shadowMap)) {
+    // Clear depth to 1.0 once when disabling shadows so shaders do not sample stale shadows
+    BeginTextureMode(m_shadowMap);
+    rlColorMask(false, false, false, false);
+    ClearBackground(WHITE);
+    EndTextureMode();
+    rlColorMask(true, true, true, true);
+    m_shadowMapNeedsClear = false;
   }
 
   // ── 2. SKYBOX DATA UPDATES ───────────────────────────────────
+  Profiler::Get().BeginRenderPass(RenderPassId::SkyAndLightingPrep);
   float time = (float)GetTime();
   float currentScreenWidth = (float)GetScreenWidth();
   float currentScreenHeight = (float)GetScreenHeight();
@@ -960,12 +1766,27 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
     if (s_skyLocs.u_isNight != -1)
       SetShaderValue(m_skyShader, s_skyLocs.u_isNight, &isNightFlag,
                      SHADER_UNIFORM_INT);
-    int render2DClouds = VolumetricCloudsActive ? 0 : 1;
+    int render2DClouds =
+        (!VolumetricCloudsActive && Clouds.render2DFallbackWhenVolumetricOff)
+            ? 1
+            : 0;
     if (s_skyLocs.u_render2DClouds != -1)
       SetShaderValue(m_skyShader, s_skyLocs.u_render2DClouds, &render2DClouds,
                      SHADER_UNIFORM_INT);
     if (s_skyLocs.u_fogDensity != -1)
       SetShaderValue(m_skyShader, s_skyLocs.u_fogDensity, &m_envSkyFogDensity,
+                     SHADER_UNIFORM_FLOAT);
+    if (s_skyLocs.u_cloudDrift != -1) {
+      float drift[2] = {m_cloudDriftOffset.x, m_cloudDriftOffset.y};
+      SetShaderValue(m_skyShader, s_skyLocs.u_cloudDrift, drift,
+                     SHADER_UNIFORM_VEC2);
+    }
+    int useCustomDrift = 1;
+    if (s_skyLocs.u_useCustomCloudDrift != -1)
+      SetShaderValue(m_skyShader, s_skyLocs.u_useCustomCloudDrift,
+                     &useCustomDrift, SHADER_UNIFORM_INT);
+    if (s_skyLocs.u_cloudOpacity != -1)
+      SetShaderValue(m_skyShader, s_skyLocs.u_cloudOpacity, &Clouds.opacity,
                      SHADER_UNIFORM_FLOAT);
   }
 
@@ -973,27 +1794,38 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
   FrameLightingData lightingData = {};
   GatherLightingData(scene, lightDir, lightViewProj, camera.position, shininess,
                      specularStrength, lightingData);
+  m_lightingStats.shadowOrthoSize = lightCamOrthoSize;
 
   // Ensure shadowmap.fs doesn't double-fog when Pass 5.5 volumetric fog is active
   FrameLightingData defaultLightingData = lightingData;
   defaultLightingData.fogDensity = 0.0f;
   ApplySharedLightingToShader(m_defaultLitShader, defaultLightingData);
+  if (IsValidOwnedShader(m_vegetationShader)) {
+    ApplySharedLightingToShader(m_vegetationShader, defaultLightingData);
+  }
 
+  const int skipDistant =
+      (FogPassEnabled && Fog.density > 0.00001f &&
+       IsValidOwnedShader(m_fogShader) && IsValidColorRenderTarget(m_fogTarget))
+          ? 1
+          : 0;
   if (s_defaultLitLocs.skipDistantFog != -1) {
-    int skipDistant =
-        (Fog.density > 0.00001f && IsValidOwnedShader(m_fogShader) &&
-         IsValidColorRenderTarget(m_fogTarget))
-            ? 1
-            : 0;
     SetShaderValue(m_defaultLitShader, s_defaultLitLocs.skipDistantFog,
+                   &skipDistant, SHADER_UNIFORM_INT);
+  }
+  if (IsValidOwnedShader(m_vegetationShader) &&
+      s_vegetationLitLocs.skipDistantFog != -1) {
+    SetShaderValue(m_vegetationShader, s_vegetationLitLocs.skipDistantFog,
                    &skipDistant, SHADER_UNIFORM_INT);
   }
 
   m_appliedSpecializedShaders.clear();
+  Profiler::Get().EndRenderPass(RenderPassId::SkyAndLightingPrep);
 
   // ── 3. PLANAR REFLECTION PASS ────────────────────────────────
   if (PlanarReflectionActive && extraDraw3D &&
       IsValidColorRenderTarget(m_reflectionTarget)) {
+    Profiler::Get().BeginRenderPass(RenderPassId::PlanarReflection);
     Camera reflectionCam = camera;
     reflectionCam.position.y = -camera.position.y;
     reflectionCam.target.y = -camera.target.y;
@@ -1017,6 +1849,9 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
     BeginMode3D(reflectionCam);
     ApplyCustomFrustum(reflectionCam, nearPlane, farPlane);
 
+    if (WireframeMode)
+      rlEnableWireMode();
+
     if (m_shadowMap.depth.id > 0) {
       rlActiveTextureSlot(10);
       rlEnableTexture(m_shadowMap.depth.id);
@@ -1035,12 +1870,26 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
       }
     }
 
+    rlDrawRenderBatchActive();
+    if (WireframeMode)
+      rlDisableWireMode();
+
     EndMode3D();
     rlPopMatrix();
     EndTextureMode();
+    m_reflectionRenderedThisFrame = true;
+    m_reflectionNeedsClear = true;
+    Profiler::Get().EndRenderPass(RenderPassId::PlanarReflection);
+  } else if (m_reflectionNeedsClear &&
+             IsValidColorRenderTarget(m_reflectionTarget)) {
+    BeginTextureMode(m_reflectionTarget);
+    ClearBackground(BLACK);
+    EndTextureMode();
+    m_reflectionNeedsClear = false;
   }
 
   // ── 4. MAIN OPAQUE WORLD PASS ────────────────────────────────
+  Profiler::Get().BeginRenderPass(RenderPassId::MainOpaqueWorld);
   BeginTextureMode(m_target);
   ClearBackground(RAYWHITE);
 
@@ -1063,6 +1912,9 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
   rlEnableDepthMask();
   rlEnableBackfaceCulling();
 
+  if (WireframeMode)
+    rlEnableWireMode();
+
   if (m_shadowMap.depth.id > 0) {
     rlActiveTextureSlot(10);
     rlEnableTexture(m_shadowMap.depth.id);
@@ -1079,14 +1931,19 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
     extraOpaqueDraw3D();
   }
   rlDrawRenderBatchActive();
+  if (WireframeMode)
+    rlDisableWireMode();
 
   EndMode3D();
   rlPopMatrix();
   EndTextureMode();
+  m_mainRenderedThisFrame = true;
+  Profiler::Get().EndRenderPass(RenderPassId::MainOpaqueWorld);
 
   // ── 4.5. QUARTER-RES VOLUMETRIC CLOUDS PASS ──────────────────
   if (VolumetricCloudsActive && IsValidOwnedShader(m_cloudShader) &&
       IsValidColorRenderTarget(m_cloudTarget)) {
+    Profiler::Get().BeginRenderPass(RenderPassId::VolumetricClouds);
     float cloudRes[2] = {(float)m_cloudTarget.texture.width,
                          (float)m_cloudTarget.texture.height};
 
@@ -1138,12 +1995,33 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
     if (s_cloudLocs.u_farPlane != -1)
       SetShaderValue(m_cloudShader, s_cloudLocs.u_farPlane, &farPlane,
                      SHADER_UNIFORM_FLOAT);
+    if (s_cloudLocs.u_cloudDrift != -1) {
+      float drift[2] = {m_cloudDriftOffset.x, m_cloudDriftOffset.y};
+      SetShaderValue(m_cloudShader, s_cloudLocs.u_cloudDrift, drift,
+                     SHADER_UNIFORM_VEC2);
+    }
+    int useCustomCloudDrift = 1;
+    if (s_cloudLocs.u_useCustomCloudDrift != -1)
+      SetShaderValue(m_cloudShader, s_cloudLocs.u_useCustomCloudDrift,
+                     &useCustomCloudDrift, SHADER_UNIFORM_INT);
+    if (s_cloudLocs.u_cloudMinY != -1)
+      SetShaderValue(m_cloudShader, s_cloudLocs.u_cloudMinY,
+                     &Clouds.minAltitude, SHADER_UNIFORM_FLOAT);
+    if (s_cloudLocs.u_cloudMaxY != -1)
+      SetShaderValue(m_cloudShader, s_cloudLocs.u_cloudMaxY,
+                     &Clouds.maxAltitude, SHADER_UNIFORM_FLOAT);
+    if (s_cloudLocs.u_cloudDensityScale != -1)
+      SetShaderValue(m_cloudShader, s_cloudLocs.u_cloudDensityScale,
+                     &Clouds.densityScale, SHADER_UNIFORM_FLOAT);
+    if (s_cloudLocs.u_cloudOpacity != -1)
+      SetShaderValue(m_cloudShader, s_cloudLocs.u_cloudOpacity, &Clouds.opacity,
+                     SHADER_UNIFORM_FLOAT);
 
     // Render premultiplied clouds at 1/4 resolution without double-multiplying alpha
     BeginTextureMode(m_cloudTarget);
     ClearBackground(BLANK);
-    BeginBlendMode(BLEND_CUSTOM);
     rlSetBlendFactors(RL_ONE, RL_ZERO, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM);
     BeginShaderMode(m_cloudShader);
     if (s_cloudLocs.depthTexture != -1 && m_target.depth.id > 0)
       SetShaderValueTexture(m_cloudShader, s_cloudLocs.depthTexture,
@@ -1156,9 +2034,9 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
 
     // Composite premultiplied clouds onto m_target (upscaled smoothly via bilinear filtering)
     BeginTextureMode(m_target);
-    BeginBlendMode(BLEND_CUSTOM_SEPARATE);
     rlSetBlendFactorsSeparate(RL_ONE, RL_ONE_MINUS_SRC_ALPHA, RL_ZERO, RL_ONE,
                               RL_FUNC_ADD, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM_SEPARATE);
     DrawTexturePro(m_cloudTarget.texture,
                    Rectangle{0, 0, (float)m_cloudTarget.texture.width,
                              (float)-m_cloudTarget.texture.height},
@@ -1166,21 +2044,40 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
                    Vector2{0, 0}, 0.0f, WHITE);
     EndBlendMode();
     EndTextureMode();
+    m_cloudRenderedThisFrame = true;
+    m_cloudNeedsClear = true;
+    Profiler::Get().EndRenderPass(RenderPassId::VolumetricClouds);
+  } else if (m_cloudNeedsClear && IsValidColorRenderTarget(m_cloudTarget)) {
+    BeginTextureMode(m_cloudTarget);
+    ClearBackground(BLANK);
+    EndTextureMode();
+    m_cloudNeedsClear = false;
   }
 
   // ── 5. TRANSPARENT / EXTRA 3D PASS ───────────────────────────
-  if (extraDraw3D) {
+  if (Extra3DPassEnabled && extraDraw3D) {
+    Profiler::Get().BeginRenderPass(RenderPassId::TransparentExtra3D);
     BeginTextureMode(m_target);
     rlPushMatrix();
     BeginMode3D(camera);
     ApplyCustomFrustum(camera, nearPlane, farPlane);
 
     rlDisableDepthMask();
-    BeginBlendMode(BLEND_CUSTOM_SEPARATE);
     rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE,
                               RL_ONE, RL_FUNC_ADD, RL_MAX);
+    BeginBlendMode(BLEND_CUSTOM_SEPARATE);
+
+    if (WireframeMode)
+      rlEnableWireMode();
 
     extraDraw3D();
+
+    // Restore Pass 5 transparent/depth-read state in case scene callbacks modified it
+    rlDisableDepthMask();
+    rlEnableDepthTest();
+    rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE,
+                              RL_ONE, RL_FUNC_ADD, RL_MAX);
+    BeginBlendMode(BLEND_CUSTOM_SEPARATE);
 
     for (const auto &obj : scene.GetGameObjects()) {
       auto lightComp = obj->GetComponent<LightComponent>();
@@ -1201,17 +2098,48 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
       }
     }
 
+    rlDrawRenderBatchActive();
+    if (WireframeMode)
+      rlDisableWireMode();
+
     EndBlendMode();
     rlEnableDepthMask();
 
     EndMode3D();
     rlPopMatrix();
     EndTextureMode();
+    Profiler::Get().EndRenderPass(RenderPassId::TransparentExtra3D);
+  }
+
+  // ── 5.2. ENGINE TOOLS 3D DEBUG PASS ──────────────────────────
+  if (ShowBoundingBoxes || debugDraw3D) {
+    Profiler::Get().BeginRenderPass(RenderPassId::Debug3D);
+    BeginTextureMode(m_target);
+    rlPushMatrix();
+    BeginMode3D(camera);
+    ApplyCustomFrustum(camera, nearPlane, farPlane);
+
+    rlEnableDepthTest();
+    rlEnableDepthMask();
+    if (ShowBoundingBoxes) {
+      DrawSceneBoundingBoxes(scene);
+    }
+    if (debugDraw3D) {
+      debugDraw3D();
+    }
+    rlDrawRenderBatchActive();
+
+    EndMode3D();
+    rlPopMatrix();
+    EndTextureMode();
+    Profiler::Get().EndRenderPass(RenderPassId::Debug3D);
   }
 
   // ── 5.5. VOLUMETRIC VALLEY / OCEAN FOG PASS ──────────────────
-  if (Fog.density > 0.00001f && IsValidOwnedShader(m_fogShader) &&
+  if (FogPassEnabled && Fog.density > 0.00001f &&
+      IsValidOwnedShader(m_fogShader) &&
       IsValidColorRenderTarget(m_fogTarget)) {
+    Profiler::Get().BeginRenderPass(RenderPassId::VolumetricFog);
     float fogRes[2] = {(float)m_fogTarget.texture.width,
                        (float)m_fogTarget.texture.height};
 
@@ -1281,8 +2209,8 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
     // 1. Render fog into m_fogTarget (no feedback loop on m_target.depth)
     BeginTextureMode(m_fogTarget);
     ClearBackground(BLANK);
-    BeginBlendMode(BLEND_CUSTOM);
     rlSetBlendFactors(RL_ONE, RL_ZERO, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM);
     BeginShaderMode(m_fogShader);
     if (s_fogLocs.depthTexture != -1 && m_target.depth.id > 0)
       SetShaderValueTexture(m_fogShader, s_fogLocs.depthTexture,
@@ -1295,9 +2223,9 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
 
     // 2. Composite fog onto m_target while preserving destination alpha
     BeginTextureMode(m_target);
-    BeginBlendMode(BLEND_CUSTOM_SEPARATE);
     rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ZERO,
                               RL_ONE, RL_FUNC_ADD, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM_SEPARATE);
     DrawTexturePro(m_fogTarget.texture,
                    Rectangle{0, 0, (float)m_fogTarget.texture.width,
                              (float)-m_fogTarget.texture.height},
@@ -1306,11 +2234,48 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
                    Vector2{0, 0}, 0.0f, WHITE);
     EndBlendMode();
     EndTextureMode();
+    m_fogRenderedThisFrame = true;
+    m_fogNeedsClear = true;
+    Profiler::Get().EndRenderPass(RenderPassId::VolumetricFog);
+  } else if (m_fogNeedsClear && IsValidColorRenderTarget(m_fogTarget)) {
+    BeginTextureMode(m_fogTarget);
+    ClearBackground(BLANK);
+    EndTextureMode();
+    m_fogNeedsClear = false;
   }
 
   // ── 6. FINAL SCREEN COMPOSITION ──────────────────────────────
   BeginDrawing();
-  if (postProcessingActive) {
+  rlDisableWireMode();
+  Profiler::Get().BeginRenderPass(RenderPassId::FinalComposition);
+
+  if (DebugView != DebugViewMode::None) {
+    switch (DebugView) {
+    case DebugViewMode::DepthBuffer:
+      RenderDepthVisualization(m_target.depth, true, (int)currentScreenWidth,
+                               (int)currentScreenHeight);
+      break;
+    case DebugViewMode::ShadowMap:
+      RenderDepthVisualization(m_shadowMap.depth, false,
+                               (int)currentScreenWidth,
+                               (int)currentScreenHeight);
+      break;
+    case DebugViewMode::Normals:
+      RenderNormalVisualization(camera, nearPlane, farPlane);
+      break;
+    case DebugViewMode::ReflectionTarget:
+      RenderFullscreenColorTarget(m_reflectionTarget, false);
+      break;
+    case DebugViewMode::CloudTarget:
+      RenderFullscreenColorTarget(m_cloudTarget, true);
+      break;
+    case DebugViewMode::FogTarget:
+      RenderFullscreenColorTarget(m_fogTarget, false);
+      break;
+    default:
+      break;
+    }
+  } else if (postProcessingActive) {
     Shader activeShader = postProcessing.GetCurrentShader();
     if (activeShader.id > 0) {
       auto it = m_postProLocsCache.find(activeShader.id);
@@ -1318,6 +2283,7 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
         PostProcessLocations locs;
         locs.time = GetShaderLocation(activeShader, "time");
         locs.depthTexture = GetShaderLocation(activeShader, "depthTexture");
+        locs.resolution = GetShaderLocation(activeShader, "resolution");
         it = m_postProLocsCache.emplace(activeShader.id, locs).first;
       }
 
@@ -1325,10 +2291,19 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
         SetShaderValue(activeShader, it->second.time, &time,
                        SHADER_UNIFORM_FLOAT);
 
+      if (it->second.resolution != -1) {
+        float targetRes[2] = {(float)m_target.texture.width,
+                              (float)m_target.texture.height};
+        SetShaderValue(activeShader, it->second.resolution, targetRes,
+                       SHADER_UNIFORM_VEC2);
+      }
+
       if (it->second.depthTexture != -1 && m_target.depth.id > 0) {
         SetShaderValueTexture(activeShader, it->second.depthTexture,
                               m_target.depth);
       }
+
+      postProcessing.ApplyCurrentShaderParams();
     }
 
     BeginShaderMode(activeShader);
@@ -1343,13 +2318,17 @@ void Renderer::Render(GameObjectManager &scene, Camera &camera,
                              (float)-m_target.texture.height},
                    Vector2{0, 0}, WHITE);
   }
+  m_lastVegDrawCalls = m_vegDrawCallsFrame;
+  m_lastVegTriangles = m_vegTrianglesFrame;
+  Profiler::Get().EndRenderPass(RenderPassId::FinalComposition);
 }
 
 void Renderer::OnResize(int width, int height) {
   int safeW = std::max(1, width);
   int safeH = std::max(1, height);
-  int cloudW = std::max(1, safeW / 4);
-  int cloudH = std::max(1, safeH / 4);
+  int cloudDiv = std::clamp(Clouds.resolutionDivisor, 1, 16);
+  int cloudW = std::max(1, safeW / cloudDiv);
+  int cloudH = std::max(1, safeH / cloudDiv);
 
   UnloadRenderTargetSafe(m_target);
   UnloadRenderTargetSafe(m_reflectionTarget);

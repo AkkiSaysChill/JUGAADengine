@@ -12,6 +12,9 @@ uniform float u_cloudFalloff;
 uniform float u_fogDensity;
 uniform int u_isNight;
 uniform int u_render2DClouds;
+uniform vec2 u_cloudDrift;
+uniform int u_useCustomCloudDrift;
+uniform float u_cloudOpacity;
 
 // Camera Uniforms
 uniform vec3 u_cameraPos;
@@ -117,7 +120,9 @@ vec3 Sky(in vec3 ro, in vec3 rd, in vec3 celDir, bool isNight) {
     if (rd.y > 0.015) {
         if (u_render2DClouds != 0) {
             vec2 domeUV = (rd.xz / (rd.y + 0.35)) * 1.15;
-            vec2 wind = vec2(iTime * 0.035, iTime * 0.018);
+            vec2 wind = (u_useCustomCloudDrift != 0)
+                ? u_cloudDrift
+                : vec2(iTime * 0.035, iTime * 0.018);
             vec2 p = domeUV - wind;
 
             float density = fbm(p);
@@ -137,7 +142,8 @@ vec3 Sky(in vec3 ro, in vec3 rd, in vec3 celDir, bool isNight) {
             vec3 cloudColor     = mix(cloudShadow, cloudHighlight, sunFacing * 0.45 + density * 0.55);
 
             float horizonFade = smoothstep(0.015, 0.16, rd.y);
-            skyCol = mix(skyCol, cloudColor, clouds * horizonFade * 0.94);
+            float cloudAlphaScale = (u_useCustomCloudDrift != 0) ? clamp(u_cloudOpacity, 0.0, 1.0) : 1.0;
+            skyCol = mix(skyCol, cloudColor, clouds * horizonFade * 0.94 * cloudAlphaScale);
         }
 
         // Blanket sky with fog color when fog is dense

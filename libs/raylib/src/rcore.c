@@ -476,6 +476,53 @@ static AutomationEventList *currentEventList = NULL;        // Current automatio
 static bool automationEventRecording = false;               // Recording automation events flag
 //static short automationEventEnabled = 0b0000001111111111; // TODO: Automation events enabled for recording/playing
 #endif
+
+// EngineTools input & cursor capture hooks (no-op when tools are inactive)
+static bool g_jugaadBlockKeyboard = false;
+static bool g_jugaadBlockMouseButtons = false;
+static bool g_jugaadBlockMouseDelta = false;
+static bool g_jugaadCursorOverride = false;
+static bool g_jugaadSavedCursorHidden = false;
+
+void jugaad_rl_set_input_block(bool blockKeyboard, bool blockMouseButtons, bool blockMouseDelta)
+{
+    g_jugaadBlockKeyboard = blockKeyboard;
+    g_jugaadBlockMouseButtons = blockMouseButtons;
+    g_jugaadBlockMouseDelta = blockMouseDelta;
+}
+
+void jugaad_rl_set_cursor_override(bool overrideActive)
+{
+    if (overrideActive == g_jugaadCursorOverride) return;
+
+    if (overrideActive)
+    {
+        g_jugaadSavedCursorHidden = CORE.Input.Mouse.cursorHidden || CORE.Input.Mouse.cursorLocked;
+        if (g_jugaadSavedCursorHidden)
+        {
+            g_jugaadCursorOverride = false;
+            EnableCursor();
+        }
+        g_jugaadCursorOverride = true;
+    }
+    else
+    {
+        g_jugaadCursorOverride = false;
+        if (g_jugaadSavedCursorHidden)
+        {
+            DisableCursor();
+        }
+        else if (CORE.Input.Mouse.cursorHidden || CORE.Input.Mouse.cursorLocked)
+        {
+            EnableCursor();
+        }
+    }
+}
+
+bool jugaad_rl_get_saved_cursor_locked(void)
+{
+    return g_jugaadCursorOverride ? g_jugaadSavedCursorHidden : (CORE.Input.Mouse.cursorHidden || CORE.Input.Mouse.cursorLocked);
+}
 //-----------------------------------------------------------------------------------
 
 //----------------------------------------------------------------------------------
@@ -3358,6 +3405,7 @@ void PlayAutomationEvent(AutomationEvent event)
 // Check if a key has been pressed once
 bool IsKeyPressed(int key)
 {
+    if (g_jugaadBlockKeyboard) return false;
 
     bool pressed = false;
 
@@ -3372,6 +3420,8 @@ bool IsKeyPressed(int key)
 // Check if a key has been pressed again
 bool IsKeyPressedRepeat(int key)
 {
+    if (g_jugaadBlockKeyboard) return false;
+
     bool repeat = false;
 
     if ((key > 0) && (key < MAX_KEYBOARD_KEYS))
@@ -3385,6 +3435,8 @@ bool IsKeyPressedRepeat(int key)
 // Check if a key is being pressed (key held down)
 bool IsKeyDown(int key)
 {
+    if (g_jugaadBlockKeyboard) return false;
+
     bool down = false;
 
     if ((key > 0) && (key < MAX_KEYBOARD_KEYS))
@@ -3398,6 +3450,8 @@ bool IsKeyDown(int key)
 // Check if a key has been released once
 bool IsKeyReleased(int key)
 {
+    if (g_jugaadBlockKeyboard) return false;
+
     bool released = false;
 
     if ((key > 0) && (key < MAX_KEYBOARD_KEYS))
@@ -3411,6 +3465,8 @@ bool IsKeyReleased(int key)
 // Check if a key is NOT being pressed (key not held down)
 bool IsKeyUp(int key)
 {
+    if (g_jugaadBlockKeyboard) return true;
+
     bool up = false;
 
     if ((key > 0) && (key < MAX_KEYBOARD_KEYS))
@@ -3424,6 +3480,8 @@ bool IsKeyUp(int key)
 // Get the last key pressed
 int GetKeyPressed(void)
 {
+    if (g_jugaadBlockKeyboard) return 0;
+
     int value = 0;
 
     if (CORE.Input.Keyboard.keyPressedQueueCount > 0)
@@ -3446,6 +3504,8 @@ int GetKeyPressed(void)
 // Get the last char pressed
 int GetCharPressed(void)
 {
+    if (g_jugaadBlockKeyboard) return 0;
+
     int value = 0;
 
     if (CORE.Input.Keyboard.charPressedQueueCount > 0)
@@ -3577,6 +3637,8 @@ float GetGamepadAxisMovement(int gamepad, int axis)
 // Check if a mouse button has been pressed once
 bool IsMouseButtonPressed(int button)
 {
+    if (g_jugaadBlockMouseButtons) return false;
+
     bool pressed = false;
 
     if ((CORE.Input.Mouse.currentButtonState[button] == 1) && (CORE.Input.Mouse.previousButtonState[button] == 0)) pressed = true;
@@ -3590,6 +3652,8 @@ bool IsMouseButtonPressed(int button)
 // Check if a mouse button is being pressed
 bool IsMouseButtonDown(int button)
 {
+    if (g_jugaadBlockMouseButtons) return false;
+
     bool down = false;
 
     if (CORE.Input.Mouse.currentButtonState[button] == 1) down = true;
@@ -3603,6 +3667,8 @@ bool IsMouseButtonDown(int button)
 // Check if a mouse button has been released once
 bool IsMouseButtonReleased(int button)
 {
+    if (g_jugaadBlockMouseButtons) return false;
+
     bool released = false;
 
     if ((CORE.Input.Mouse.currentButtonState[button] == 0) && (CORE.Input.Mouse.previousButtonState[button] == 1)) released = true;
@@ -3616,6 +3682,8 @@ bool IsMouseButtonReleased(int button)
 // Check if a mouse button is NOT being pressed
 bool IsMouseButtonUp(int button)
 {
+    if (g_jugaadBlockMouseButtons) return true;
+
     bool up = false;
 
     if (CORE.Input.Mouse.currentButtonState[button] == 0) up = true;
@@ -3656,6 +3724,8 @@ Vector2 GetMouseDelta(void)
 {
     Vector2 delta = { 0 };
 
+    if (g_jugaadBlockMouseDelta) return delta;
+
     delta.x = CORE.Input.Mouse.currentPosition.x - CORE.Input.Mouse.previousPosition.x;
     delta.y = CORE.Input.Mouse.currentPosition.y - CORE.Input.Mouse.previousPosition.y;
 
@@ -3679,6 +3749,8 @@ void SetMouseScale(float scaleX, float scaleY)
 // Get mouse wheel movement Y
 float GetMouseWheelMove(void)
 {
+    if (g_jugaadBlockMouseButtons) return 0.0f;
+
     float result = 0.0f;
 
     if (fabsf(CORE.Input.Mouse.currentWheelMove.x) > fabsf(CORE.Input.Mouse.currentWheelMove.y)) result = (float)CORE.Input.Mouse.currentWheelMove.x;
@@ -3691,6 +3763,8 @@ float GetMouseWheelMove(void)
 Vector2 GetMouseWheelMoveV(void)
 {
     Vector2 result = { 0 };
+
+    if (g_jugaadBlockMouseButtons) return result;
 
     result = CORE.Input.Mouse.currentWheelMove;
 

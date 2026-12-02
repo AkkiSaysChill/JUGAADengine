@@ -6,6 +6,7 @@
 #include <vector>
 
 class Engine;
+class Renderer;
 
 class TerrainMap {
 public:
@@ -36,6 +37,7 @@ private:
   int RandomInt(int min, int max);
 
   unsigned int m_seed = 987654;
+  Renderer *m_renderer = nullptr;
 
   // Island 3D Models
   Model m_cityIslandModel = {0};

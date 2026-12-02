@@ -3,7 +3,10 @@
 #include "engine/GameObject.h"
 #include "raylib.h"
 #include "raymath.h"
+#include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 enum class LightType : int { POINT = 0, SPOT = 1 };
@@ -15,6 +18,46 @@ enum class LightPreset {
   LIGHT_BULB,
   CUSTOM
 };
+
+inline const char *GetLightTypeName(LightType type) {
+  return (type == LightType::SPOT) ? "SPOT" : "POINT";
+}
+
+inline const char *GetLightPresetName(LightPreset preset) {
+  switch (preset) {
+  case LightPreset::LANTERN:
+    return "Lantern";
+  case LightPreset::FLASHLIGHT:
+    return "Flashlight";
+  case LightPreset::STREET_LIGHT:
+    return "Street Light";
+  case LightPreset::LIGHT_BULB:
+    return "Light Bulb";
+  case LightPreset::CUSTOM:
+  default:
+    return "Custom";
+  }
+}
+
+inline LightType GetLightPresetCompatibleType(LightPreset preset) {
+  switch (preset) {
+  case LightPreset::FLASHLIGHT:
+  case LightPreset::STREET_LIGHT:
+    return LightType::SPOT;
+  case LightPreset::LANTERN:
+  case LightPreset::LIGHT_BULB:
+  case LightPreset::CUSTOM:
+  default:
+    return LightType::POINT;
+  }
+}
+
+inline bool IsPresetCompatibleWithType(LightPreset preset, LightType type) {
+  if (preset == LightPreset::CUSTOM) {
+    return true;
+  }
+  return GetLightPresetCompatibleType(preset) == type;
+}
 
 struct LightSource {
   LightType type = LightType::POINT;
@@ -62,6 +105,7 @@ struct LightSource {
       localDirection = {0.0f, 0.0f, -1.0f};
       innerCutoff = cosf(12.0f * DEG2RAD);
       outerCutoff = cosf(24.0f * DEG2RAD);
+      flickerAmount = 0.0f;
       drawBulb = false;
       break;
     case LightPreset::STREET_LIGHT:
@@ -82,6 +126,7 @@ struct LightSource {
       color = {1.0f, 0.92f, 0.78f};
       intensity = 1.8f;
       radius = 18.0f;
+      flickerAmount = 0.0f;
       drawBulb = true;
       bulbSize = 0.12f;
       break;
@@ -92,6 +137,55 @@ struct LightSource {
   }
 
   void SetColor(Color c) { color = {c.r / 255.0f, c.g / 255.0f, c.b / 255.0f}; }
+
+  void SetEnabled(bool isEnabled) { enabled = isEnabled; }
+
+  void SetType(LightType newType) { type = newType; }
+
+  void SetColorRGB(Vector3 rgb) {
+    color = {std::clamp(rgb.x, 0.0f, 1.0f), std::clamp(rgb.y, 0.0f, 1.0f),
+             std::clamp(rgb.z, 0.0f, 1.0f)};
+  }
+
+  void SetIntensity(float value) { intensity = std::max(0.0f, value); }
+
+  void SetRadius(float value) { radius = std::max(0.1f, value); }
+
+  void SetLocalOffset(Vector3 offset) { localOffset = offset; }
+
+  void SetLocalDirection(Vector3 dir) {
+    const float lenSq = dir.x * dir.x + dir.y * dir.y + dir.z * dir.z;
+    if (lenSq > 1.0e-6f) {
+      localDirection = Vector3Normalize(dir);
+    }
+  }
+
+  void SetConeAnglesDeg(float innerDeg, float outerDeg) {
+    const float clampedInner = std::clamp(innerDeg, 1.0f, 85.0f);
+    const float clampedOuter = std::clamp(outerDeg, clampedInner, 89.0f);
+    innerCutoff = cosf(clampedInner * DEG2RAD);
+    outerCutoff = cosf(clampedOuter * DEG2RAD);
+  }
+
+  float GetInnerConeAngleDeg() const {
+    return acosf(std::clamp(innerCutoff, -1.0f, 1.0f)) * RAD2DEG;
+  }
+
+  float GetOuterConeAngleDeg() const {
+    return acosf(std::clamp(outerCutoff, -1.0f, 1.0f)) * RAD2DEG;
+  }
+
+  bool IsFlickerEnabled() const { return flickerAmount > 0.001f; }
+
+  void SetFlicker(bool enable, float amount, float speed) {
+    flickerSpeed = std::clamp(speed, 0.0f, 100.0f);
+    if (!enable) {
+      flickerAmount = 0.0f;
+    } else {
+      const float sanitized = (amount > 0.001f) ? amount : 0.15f;
+      flickerAmount = std::clamp(sanitized, 0.002f, 1.0f);
+    }
+  }
 
   Vector3 GetWorldPosition(const GameObject *owner) const {
     if (!owner)
@@ -120,16 +214,27 @@ class LightComponent : public Component {
 public:
   std::vector<LightSource> lights;
 
-  LightComponent() = default;
+  LightComponent() : m_runtimeId(AllocateNextRuntimeId()) {}
 
   // Still works for single-light one-liners
-  LightComponent(LightPreset preset, Vector3 offset = {0.0f, 0.0f, 0.0f}) {
+  LightComponent(LightPreset preset, Vector3 offset = {0.0f, 0.0f, 0.0f})
+      : m_runtimeId(AllocateNextRuntimeId()) {
     lights.emplace_back(preset, offset);
   }
+
+  uint64_t GetRuntimeId() const { return m_runtimeId; }
 
   LightSource &AddLight(LightPreset preset,
                         Vector3 offset = {0.0f, 0.0f, 0.0f}) {
     lights.emplace_back(preset, offset);
     return lights.back();
   }
+
+private:
+  static uint64_t AllocateNextRuntimeId() {
+    static std::atomic<uint64_t> s_nextId{1};
+    return s_nextId.fetch_add(1, std::memory_order_relaxed);
+  }
+
+  uint64_t m_runtimeId = 0;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/DayNightCycle.h"
+#include "engine/EngineTools.h"
 #include "engine/GameObjectManager.h"
 #include "engine/PhysicsSystem.h"
 #include "engine/PostProcessing.h"
@@ -34,6 +35,7 @@ public:
 
   TextManager &GetTextManager() { return m_textManager; }
   bool PostProcessingActive = false;
+  bool m_engineTools = false;
 
   DayNightCycle &GetDayNightCycle() { return m_dayNightCycle; }
 
@@ -60,4 +62,5 @@ private:
   Renderer *m_renderer;
   PostProcessing *m_postProcessing;
   Camera m_camera;
+  EngineTools m_engineToolsSystem;
 };

@@ -1154,6 +1154,204 @@ static double rlCullDistanceFar = RL_CULL_DISTANCE_FAR;
 static rlglData RLGL = { 0 };
 #endif  // GRAPHICS_API_OPENGL_33 || GRAPHICS_API_OPENGL_ES2
 
+// EngineTools Profiler: low-level draw submission stats & GPU timer query helpers
+static bool g_jugaadRenderStatsEnabled = false;
+static unsigned long long g_jugaadDrawCalls = 0;
+static unsigned long long g_jugaadTriangles = 0;
+
+void jugaad_rl_set_render_stats_enabled(bool enabled)
+{
+    g_jugaadRenderStatsEnabled = enabled;
+}
+
+void jugaad_rl_get_render_stats(unsigned long long *outDrawCalls, unsigned long long *outTriangles)
+{
+    if (outDrawCalls) *outDrawCalls = g_jugaadDrawCalls;
+    if (outTriangles) *outTriangles = g_jugaadTriangles;
+}
+
+void jugaad_rl_reset_render_stats(void)
+{
+    g_jugaadDrawCalls = 0;
+    g_jugaadTriangles = 0;
+}
+
+bool jugaad_rl_gpu_timer_supported(void)
+{
+#if defined(GRAPHICS_API_OPENGL_33)
+    if (!glad_glGenQueries || !glad_glDeleteQueries || !glad_glBeginQuery ||
+        !glad_glEndQuery || !glad_glGetQueryObjectiv || !glad_glGetQueryObjectui64v ||
+        !glad_glGetQueryiv)
+    {
+        return false;
+    }
+    GLint bits = 0;
+    glGetQueryiv(GL_TIME_ELAPSED, GL_QUERY_COUNTER_BITS, &bits);
+    return bits > 0;
+#else
+    return false;
+#endif
+}
+
+unsigned int jugaad_rl_gpu_query_create(void)
+{
+#if defined(GRAPHICS_API_OPENGL_33)
+    if (!glad_glGenQueries) return 0;
+    GLuint id = 0;
+    glGenQueries(1, &id);
+    return (unsigned int)id;
+#else
+    return 0;
+#endif
+}
+
+void jugaad_rl_gpu_query_destroy(unsigned int id)
+{
+#if defined(GRAPHICS_API_OPENGL_33)
+    if (id != 0 && glad_glDeleteQueries)
+    {
+        GLuint q = (GLuint)id;
+        glDeleteQueries(1, &q);
+    }
+#else
+    (void)id;
+#endif
+}
+
+void jugaad_rl_gpu_query_begin(unsigned int id)
+{
+#if defined(GRAPHICS_API_OPENGL_33)
+    if (id != 0 && glad_glBeginQuery)
+    {
+        glBeginQuery(GL_TIME_ELAPSED, (GLuint)id);
+    }
+#else
+    (void)id;
+#endif
+}
+
+void jugaad_rl_gpu_query_end(void)
+{
+#if defined(GRAPHICS_API_OPENGL_33)
+    if (glad_glEndQuery)
+    {
+        glEndQuery(GL_TIME_ELAPSED);
+    }
+#endif
+}
+
+bool jugaad_rl_gpu_query_try_read_ns(unsigned int id, unsigned long long *outNs)
+{
+#if defined(GRAPHICS_API_OPENGL_33)
+    if (id == 0 || !glad_glGetQueryObjectiv || !glad_glGetQueryObjectui64v) return false;
+    GLint available = GL_FALSE;
+    glGetQueryObjectiv((GLuint)id, GL_QUERY_RESULT_AVAILABLE, &available);
+    if (available == GL_TRUE)
+    {
+        GLuint64 ns = 0;
+        glGetQueryObjectui64v((GLuint)id, GL_QUERY_RESULT, &ns);
+        if (outNs) *outNs = (unsigned long long)ns;
+        return true;
+    }
+    return false;
+#else
+    (void)id;
+    (void)outNs;
+    return false;
+#endif
+}
+
+typedef struct JugaadRenderState {
+    unsigned int shaderId;
+    int *shaderLocs;
+    unsigned int textureId;
+    int blendMode;
+    int blendSrcFactor;
+    int blendDstFactor;
+    int blendEquation;
+    int blendSrcFactorRGB;
+    int blendDestFactorRGB;
+    int blendSrcFactorAlpha;
+    int blendDestFactorAlpha;
+    int blendEquationRGB;
+    int blendEquationAlpha;
+    bool customBlendModeModified;
+    bool depthTest;
+    bool depthMask;
+    bool cullFace;
+    bool colorBlend;
+} JugaadRenderState;
+
+void jugaad_rl_save_render_state(JugaadRenderState *outState)
+{
+    if (!outState) return;
+#if defined(GRAPHICS_API_OPENGL_33) || defined(GRAPHICS_API_OPENGL_ES2)
+    outState->shaderId = RLGL.State.currentShaderId;
+    outState->shaderLocs = RLGL.State.currentShaderLocs;
+    outState->textureId = RLGL.State.currentTextureId;
+    outState->blendMode = RLGL.State.currentBlendMode;
+    outState->blendSrcFactor = RLGL.State.glBlendSrcFactor;
+    outState->blendDstFactor = RLGL.State.glBlendDstFactor;
+    outState->blendEquation = RLGL.State.glBlendEquation;
+    outState->blendSrcFactorRGB = RLGL.State.glBlendSrcFactorRGB;
+    outState->blendDestFactorRGB = RLGL.State.glBlendDestFactorRGB;
+    outState->blendSrcFactorAlpha = RLGL.State.glBlendSrcFactorAlpha;
+    outState->blendDestFactorAlpha = RLGL.State.glBlendDestFactorAlpha;
+    outState->blendEquationRGB = RLGL.State.glBlendEquationRGB;
+    outState->blendEquationAlpha = RLGL.State.glBlendEquationAlpha;
+    outState->customBlendModeModified = RLGL.State.glCustomBlendModeModified;
+    outState->depthTest = (glIsEnabled(GL_DEPTH_TEST) == GL_TRUE);
+    {
+        GLboolean dm = GL_TRUE;
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &dm);
+        outState->depthMask = (dm == GL_TRUE);
+    }
+    outState->cullFace = (glIsEnabled(GL_CULL_FACE) == GL_TRUE);
+    outState->colorBlend = (glIsEnabled(GL_BLEND) == GL_TRUE);
+#else
+    (void)outState;
+#endif
+}
+
+void jugaad_rl_restore_render_state(const JugaadRenderState *state)
+{
+    if (!state) return;
+#if defined(GRAPHICS_API_OPENGL_33) || defined(GRAPHICS_API_OPENGL_ES2)
+    rlDrawRenderBatch(RLGL.currentBatch);
+
+    RLGL.State.currentShaderId = state->shaderId;
+    RLGL.State.currentShaderLocs = state->shaderLocs;
+    RLGL.State.currentTextureId = state->textureId;
+
+    RLGL.State.glBlendSrcFactor = state->blendSrcFactor;
+    RLGL.State.glBlendDstFactor = state->blendDstFactor;
+    RLGL.State.glBlendEquation = state->blendEquation;
+    RLGL.State.glBlendSrcFactorRGB = state->blendSrcFactorRGB;
+    RLGL.State.glBlendDestFactorRGB = state->blendDestFactorRGB;
+    RLGL.State.glBlendSrcFactorAlpha = state->blendSrcFactorAlpha;
+    RLGL.State.glBlendDestFactorAlpha = state->blendDestFactorAlpha;
+    RLGL.State.glBlendEquationRGB = state->blendEquationRGB;
+    RLGL.State.glBlendEquationAlpha = state->blendEquationAlpha;
+    RLGL.State.currentBlendMode = -1;
+    RLGL.State.glCustomBlendModeModified = true;
+    rlSetBlendMode(state->blendMode);
+    RLGL.State.glCustomBlendModeModified = state->customBlendModeModified;
+
+    if (state->colorBlend) glEnable(GL_BLEND);
+    else glDisable(GL_BLEND);
+
+    if (state->depthTest) glEnable(GL_DEPTH_TEST);
+    else glDisable(GL_DEPTH_TEST);
+
+    glDepthMask(state->depthMask ? GL_TRUE : GL_FALSE);
+
+    if (state->cullFace) glEnable(GL_CULL_FACE);
+    else glDisable(GL_CULL_FACE);
+#else
+    (void)state;
+#endif
+}
+
 #if defined(GRAPHICS_API_OPENGL_ES2) && !defined(GRAPHICS_API_OPENGL_ES3)
 // NOTE: VAO functionality is exposed through extensions (OES)
 static PFNGLGENVERTEXARRAYSOESPROC glGenVertexArrays = NULL;
@@ -2366,6 +2564,16 @@ void rlglInit(int width, int height)
     glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);                 // Seamless cubemaps (not supported on OpenGL ES 2.0)
 #endif
 #if defined(GRAPHICS_API_OPENGL_33) || defined(GRAPHICS_API_OPENGL_ES2)
+    // Initialize safe default custom blend factors so first custom blend never reads 0 enums
+    RLGL.State.glBlendSrcFactor = RL_SRC_ALPHA;
+    RLGL.State.glBlendDstFactor = RL_ONE_MINUS_SRC_ALPHA;
+    RLGL.State.glBlendEquation = RL_FUNC_ADD;
+    RLGL.State.glBlendSrcFactorRGB = RL_SRC_ALPHA;
+    RLGL.State.glBlendDestFactorRGB = RL_ONE_MINUS_SRC_ALPHA;
+    RLGL.State.glBlendSrcFactorAlpha = RL_SRC_ALPHA;
+    RLGL.State.glBlendDestFactorAlpha = RL_ONE_MINUS_SRC_ALPHA;
+    RLGL.State.glBlendEquationRGB = RL_FUNC_ADD;
+    RLGL.State.glBlendEquationAlpha = RL_FUNC_ADD;
     // Store screen size into global variables
     RLGL.State.framebufferWidth = width;
     RLGL.State.framebufferHeight = height;
@@ -3132,7 +3340,18 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
                 // Bind current draw call texture, activated as GL_TEXTURE0 and bound to sampler2D texture0 by default
                 glBindTexture(GL_TEXTURE_2D, batch->draws[i].textureId);
 
-                if ((batch->draws[i].mode == RL_LINES) || (batch->draws[i].mode == RL_TRIANGLES)) glDrawArrays(batch->draws[i].mode, vertexOffset, batch->draws[i].vertexCount);
+                if ((batch->draws[i].mode == RL_LINES) || (batch->draws[i].mode == RL_TRIANGLES))
+                {
+                    glDrawArrays(batch->draws[i].mode, vertexOffset, batch->draws[i].vertexCount);
+                    if (g_jugaadRenderStatsEnabled && batch->draws[i].vertexCount > 0)
+                    {
+                        g_jugaadDrawCalls++;
+                        if (batch->draws[i].mode == RL_TRIANGLES)
+                        {
+                            g_jugaadTriangles += (unsigned long long)(batch->draws[i].vertexCount / 3);
+                        }
+                    }
+                }
                 else
                 {
     #if defined(GRAPHICS_API_OPENGL_33)
@@ -3144,6 +3363,11 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
     #if defined(GRAPHICS_API_OPENGL_ES2)
                     glDrawElements(GL_TRIANGLES, batch->draws[i].vertexCount/4*6, GL_UNSIGNED_SHORT, (GLvoid *)(vertexOffset/4*6*sizeof(GLushort)));
     #endif
+                    if (g_jugaadRenderStatsEnabled && batch->draws[i].vertexCount > 0)
+                    {
+                        g_jugaadDrawCalls++;
+                        g_jugaadTriangles += (unsigned long long)((batch->draws[i].vertexCount / 4) * 2);
+                    }
                 }
 
                 vertexOffset += (batch->draws[i].vertexCount + batch->draws[i].vertexAlignment);
@@ -4041,6 +4265,11 @@ void rlDisableVertexAttribute(unsigned int index)
 void rlDrawVertexArray(int offset, int count)
 {
     glDrawArrays(GL_TRIANGLES, offset, count);
+    if (g_jugaadRenderStatsEnabled && count > 0)
+    {
+        g_jugaadDrawCalls++;
+        g_jugaadTriangles += (unsigned long long)(count / 3);
+    }
 }
 
 // Draw vertex array elements
@@ -4051,6 +4280,11 @@ void rlDrawVertexArrayElements(int offset, int count, const void *buffer)
     if (offset > 0) bufferPtr += offset;
 
     glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, (const unsigned short *)bufferPtr);
+    if (g_jugaadRenderStatsEnabled && count > 0)
+    {
+        g_jugaadDrawCalls++;
+        g_jugaadTriangles += (unsigned long long)(count / 3);
+    }
 }
 
 // Draw vertex array instanced
@@ -4058,6 +4292,11 @@ void rlDrawVertexArrayInstanced(int offset, int count, int instances)
 {
 #if defined(GRAPHICS_API_OPENGL_33) || defined(GRAPHICS_API_OPENGL_ES2)
     glDrawArraysInstanced(GL_TRIANGLES, offset, count, instances);
+    if (g_jugaadRenderStatsEnabled && count > 0 && instances > 0)
+    {
+        g_jugaadDrawCalls++;
+        g_jugaadTriangles += (unsigned long long)(count / 3) * (unsigned long long)instances;
+    }
 #endif
 }
 
@@ -4070,6 +4309,11 @@ void rlDrawVertexArrayElementsInstanced(int offset, int count, const void *buffe
     if (offset > 0) bufferPtr += offset;
 
     glDrawElementsInstanced(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, (const unsigned short *)bufferPtr, instances);
+    if (g_jugaadRenderStatsEnabled && count > 0 && instances > 0)
+    {
+        g_jugaadDrawCalls++;
+        g_jugaadTriangles += (unsigned long long)(count / 3) * (unsigned long long)instances;
+    }
 #endif
 }
 
@@ -4826,6 +5070,11 @@ void rlLoadDrawQuad(void)
     // Draw quad
     glBindVertexArray(quadVAO);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (g_jugaadRenderStatsEnabled)
+    {
+        g_jugaadDrawCalls++;
+        g_jugaadTriangles += 2;
+    }
     glBindVertexArray(0);
 
     // Delete buffers (VBO and VAO)
@@ -4904,6 +5153,11 @@ void rlLoadDrawCube(void)
     // Draw cube
     glBindVertexArray(cubeVAO);
     glDrawArrays(GL_TRIANGLES, 0, 36);
+    if (g_jugaadRenderStatsEnabled)
+    {
+        g_jugaadDrawCalls++;
+        g_jugaadTriangles += 12;
+    }
     glBindVertexArray(0);
 
     // Delete VBO and VAO

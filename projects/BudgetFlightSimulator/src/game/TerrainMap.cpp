@@ -285,7 +285,8 @@ void TerrainMap::GenerateFourIslands() {
 
 void TerrainMap::LoadAssetBundles(Engine *engine) {
   auto &assetLoader = engine->GetAssetLoader();
-  Shader shadowShader = engine->GetRenderer().GetShadowShader();
+  m_renderer = &engine->GetRenderer();
+  Shader shadowShader = m_renderer->GetShadowShader();
 
   shadowShader.locs[SHADER_LOC_MAP_ALBEDO] =
       GetShaderLocation(shadowShader, "texture0");
@@ -761,8 +762,21 @@ void TerrainMap::DrawProps(Camera3D camera) {
       }
 
       int matIdx = m_natureModel.meshMaterial[prop.meshIndex];
-      DrawMesh(m_natureModel.meshes[prop.meshIndex],
-               m_natureModel.materials[matIdx], renderTransform);
+      Material mat = m_natureModel.materials[matIdx];
+      const bool isRock = (prop.meshIndex >= 6 && prop.meshIndex <= 9);
+      if (m_renderer && !isRock) {
+        VegetationWindCategory cat = VegetationWindCategory::Tree;
+        if (prop.meshIndex <= 3) {
+          cat = VegetationWindCategory::Grass;
+        } else if (prop.meshIndex <= 5) {
+          cat = VegetationWindCategory::Bush;
+        }
+        mat.shader = m_renderer->GetVegetationShader();
+        m_renderer->BeginVegetationCategory(cat, false);
+        m_renderer->RecordVegetationDraw(
+            static_cast<uint64_t>(m_natureModel.meshes[prop.meshIndex].triangleCount));
+      }
+      DrawMesh(m_natureModel.meshes[prop.meshIndex], mat, renderTransform);
     }
   }
 }

@@ -17,16 +17,25 @@ struct LightingState {
 
 class DayNightCycle {
 public:
+    static constexpr float kDefaultTimeOfDay = 12.0f;
+    static constexpr float kDefaultTimeScale = 0.05f;
+
     DayNightCycle();
 
     void SetTime(float hours);
+    void StepTime(float deltaHours);
+    void Reset();
     float GetTime() const { return m_timeOfDay; }
 
-    void SetTimeScale(float scale) { m_timeScale = scale; }
+    void SetTimeScale(float scale) { m_timeScale = (scale >= 0.0f) ? scale : 0.0f; }
     float GetTimeScale() const { return m_timeScale; }
 
     void SetPaused(bool paused) { m_isPaused = paused; }
     bool IsPaused() const { return m_isPaused; }
+    bool IsAutoProgressEnabled() const { return !m_isPaused && m_timeScale > 0.0f; }
+
+    float GetSolarElevation() const;
+    const char* GetCurrentPhaseName() const;
 
     void Update(float deltaTime);
     void ApplyToShaders(Shader shadowShader, Shader skyShader);

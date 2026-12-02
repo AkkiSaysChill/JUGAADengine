@@ -22,3 +22,15 @@ void DrawableComponent::Draw() {
                 m_owner->scale, WHITE);
   }
 }
+
+BoundingBox DrawableComponent::GetLocalBoundingBox() {
+  if (!m_boundsCached) {
+    if (m_model.meshCount > 0 && m_model.meshes != nullptr) {
+      m_cachedBounds = GetModelBoundingBox(m_model);
+    } else {
+      m_cachedBounds = {{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}};
+    }
+    m_boundsCached = true;
+  }
+  return m_cachedBounds;
+}

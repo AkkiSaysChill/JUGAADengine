@@ -1012,8 +1012,23 @@ void ProceduralIsland::Draw() {
 
       Material mat =
           m_naturePack.materials[m_naturePack.meshMaterial[t.meshIndex]];
-      if (useDepthShader) {
-        mat.shader = depthShader;
+      const bool isRock = (t.meshIndex >= 6 && t.meshIndex <= 9);
+      if (isRock) {
+        if (useDepthShader) {
+          mat.shader = depthShader;
+        }
+      } else {
+        VegetationWindCategory cat = VegetationWindCategory::Tree;
+        if (t.meshIndex <= 3) {
+          cat = VegetationWindCategory::Grass;
+        } else if (t.meshIndex <= 5) {
+          cat = VegetationWindCategory::Bush;
+        }
+        mat.shader = useDepthShader ? renderer.GetVegetationShadowDepthShader()
+                                    : renderer.GetVegetationShader();
+        renderer.BeginVegetationCategory(cat, useDepthShader);
+        renderer.RecordVegetationDraw(
+            static_cast<uint64_t>(m_naturePack.meshes[t.meshIndex].triangleCount));
       }
       DrawMesh(m_naturePack.meshes[t.meshIndex], mat, m);
     }

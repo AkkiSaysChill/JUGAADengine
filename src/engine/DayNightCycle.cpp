@@ -20,7 +20,7 @@ static Vector4 Vector4LerpRGBA(Vector4 a, Vector4 b, float t) {
 }
 
 DayNightCycle::DayNightCycle()
-    : m_timeOfDay(12.0f), m_timeScale(0.05f), m_isPaused(false) {
+    : m_timeOfDay(kDefaultTimeOfDay), m_timeScale(kDefaultTimeScale), m_isPaused(false) {
     CalculateLighting();
 }
 
@@ -28,6 +28,36 @@ void DayNightCycle::SetTime(float hours) {
     m_timeOfDay = fmodf(hours, 24.0f);
     if (m_timeOfDay < 0.0f) m_timeOfDay += 24.0f;
     CalculateLighting();
+}
+
+void DayNightCycle::StepTime(float deltaHours) {
+    SetTime(m_timeOfDay + deltaHours);
+}
+
+void DayNightCycle::Reset() {
+    m_timeOfDay = kDefaultTimeOfDay;
+    m_timeScale = kDefaultTimeScale;
+    m_isPaused = false;
+    CalculateLighting();
+}
+
+float DayNightCycle::GetSolarElevation() const {
+    const float angle = (m_timeOfDay / 24.0f) * 2.0f * PI - (PI * 0.5f);
+    return sinf(angle);
+}
+
+const char* DayNightCycle::GetCurrentPhaseName() const {
+    const float sunElev = GetSolarElevation();
+    if (sunElev > 0.25f) {
+        return (m_timeOfDay < 12.0f) ? "Daylight (Morning-Noon)" : "Daylight (Afternoon)";
+    }
+    if (sunElev > 0.0f) {
+        return (m_timeOfDay < 12.0f) ? "Sunrise / Golden Hour" : "Sunset / Golden Hour";
+    }
+    if (sunElev > -0.15f) {
+        return (m_timeOfDay < 12.0f) ? "Dawn Twilight" : "Dusk Twilight";
+    }
+    return "Night (Moonlight)";
 }
 
 void DayNightCycle::Update(float deltaTime) {

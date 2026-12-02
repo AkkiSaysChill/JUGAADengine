@@ -1,6 +1,12 @@
 # Define the test executable
 add_executable(engine_tests
     PlayerProgress_test.cpp
+    EngineTools_test.cpp
+    Profiler_test.cpp
+    RendererTools_test.cpp
+    PhysicsTools_test.cpp
+    LightingTools_test.cpp
+    EnvironmentTools_test.cpp
 )
 
 # Link the test executable against our engine and Google Test

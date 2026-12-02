@@ -9,6 +9,12 @@ uniform vec3 u_horizonColor;
 uniform int  u_isNight;         // 1 when moon is active (from DayNightCycle)
 uniform float u_cloudCover;     // From DayNightCycle (0.0 - 1.0)
 uniform float u_cloudFalloff;
+uniform vec2 u_cloudDrift;
+uniform int u_useCustomCloudDrift;
+uniform float u_cloudMinY;
+uniform float u_cloudMaxY;
+uniform float u_cloudDensityScale;
+uniform float u_cloudOpacity;
 
 uniform vec3 u_cameraPos;
 uniform vec3 u_cameraForward;
@@ -23,9 +29,18 @@ uniform float u_farPlane;
 in vec2 fragTexCoord;
 out vec4 finalColor;
 
-const float CLOUD_MIN_Y = 250.0;
-const float CLOUD_MAX_Y = 650.0;
+const float DEFAULT_CLOUD_MIN_Y = 250.0;
+const float DEFAULT_CLOUD_MAX_Y = 650.0;
 const int   MAX_STEPS   = 28;   // Slight bump for cleaner 3D ridges (still safe for Intel UHD)
+
+float getCloudMinY() {
+    return (u_cloudMinY > 1.0) ? u_cloudMinY : DEFAULT_CLOUD_MIN_Y;
+}
+
+float getCloudMaxY() {
+    float minY = getCloudMinY();
+    return (u_cloudMaxY > minY + 10.0) ? u_cloudMaxY : max(DEFAULT_CLOUD_MAX_Y, minY + 50.0);
+}
 
 float hash31(vec3 p) {
     p = fract(p * 0.1031);
@@ -49,13 +64,17 @@ float noise3D(vec3 x) {
 
 // Sculpted cumulus density with billowy edge erosion
 float sampleCloudDensity(vec3 p) {
-    float h = clamp((p.y - CLOUD_MIN_Y) / (CLOUD_MAX_Y - CLOUD_MIN_Y), 0.0, 1.0);
+    float minY = getCloudMinY();
+    float maxY = getCloudMaxY();
+    float h = clamp((p.y - minY) / (maxY - minY), 0.0, 1.0);
     // Flat bottom, rounded towering tops
     float heightMask = smoothstep(0.0, 0.16, h) * smoothstep(1.0, 0.55, h);
     if (heightMask <= 0.001) return 0.0;
 
-    // Wind drift matched to sky.fs
-    vec3 wind = vec3(iTime * 0.035, 0.0, iTime * 0.018);
+    // Wind drift matched to Engine/sky
+    vec3 wind = (u_useCustomCloudDrift != 0)
+        ? vec3(u_cloudDrift.x, 0.0, u_cloudDrift.y)
+        : vec3(iTime * 0.035, 0.0, iTime * 0.018);
     vec3 q = p * 0.0020 - wind;
 
     // Base cloud shape
@@ -63,11 +82,13 @@ float sampleCloudDensity(vec3 p) {
 
     float coverage = mix(0.68, 0.34, clamp(u_cloudCover, 0.0, 1.0));
     float d = smoothstep(coverage, coverage + 0.22 * max(u_cloudFalloff, 0.2), base) * heightMask;
+    float densScale = (u_cloudDensityScale > 0.001) ? u_cloudDensityScale : 1.0;
+    d = clamp(d * densScale, 0.0, 2.5);
     if (d <= 0.001) return 0.0;
 
     // High-frequency detail erosion (carves cauliflower bumps that catch sunlight)
     float detail = noise3D(q * 5.2 - wind * 1.5);
-    d = clamp(d - (1.0 - detail) * 0.28 * (1.0 - d), 0.0, 1.0);
+    d = clamp(d - (1.0 - detail) * 0.28 * (1.0 - min(d, 1.0)), 0.0, 2.5);
 
     return d;
 }
@@ -91,8 +112,11 @@ void main() {
     vec3 viewRay = normalize(vec3(ndc.x * aspect * tanHalfFov, ndc.y * tanHalfFov, 1.0));
     vec3 rd = normalize(u_cameraRight * viewRay.x + u_cameraUp * viewRay.y + u_cameraForward * viewRay.z);
 
+    float minY = getCloudMinY();
+    float maxY = getCloudMaxY();
+
     // Safe ray-slab intersection
-    bool insideCloud = (u_cameraPos.y >= CLOUD_MIN_Y && u_cameraPos.y <= CLOUD_MAX_Y);
+    bool insideCloud = (u_cameraPos.y >= minY && u_cameraPos.y <= maxY);
     float tStart = 0.0;
     float tEnd   = 4000.0;
 
@@ -102,8 +126,8 @@ void main() {
             return;
         }
     } else {
-        float tMin = (CLOUD_MIN_Y - u_cameraPos.y) / rd.y;
-        float tMax = (CLOUD_MAX_Y - u_cameraPos.y) / rd.y;
+        float tMin = (minY - u_cameraPos.y) / rd.y;
+        float tMax = (maxY - u_cameraPos.y) / rd.y;
         tStart = max(0.0, min(tMin, tMax));
         tEnd   = min(max(tMin, tMax), tStart + 3200.0);
     }
@@ -178,7 +202,7 @@ void main() {
             float powderBlend = mix(1.0, powder, clamp(1.0 - cosTheta, 0.0, 1.0) * 0.65);
 
             // 4. Height-based Ambient Occlusion (dark flat undersides, bright tops)
-            float h = clamp((pos.y - CLOUD_MIN_Y) / (CLOUD_MAX_Y - CLOUD_MIN_Y), 0.0, 1.0);
+            float h = clamp((pos.y - minY) / (maxY - minY), 0.0, 1.0);
             float heightAO = smoothstep(0.0, 0.75, h);
             vec3 ambient = mix(shadowBottomCol, shadowTopCol, heightAO);
             // Darken thick interior cores slightly for extra 3D volume
@@ -197,7 +221,8 @@ void main() {
 
     // Distance aerial perspective: apply distFade equally to premultiplied RGB and alpha
     float distFade = exp(-tStart * 0.00020) * smoothstep(5500.0, 2200.0, tStart);
-    float alpha = (1.0 - transmittance) * distFade;
+    float cloudOpacity = (u_cloudOpacity > 0.0 || u_useCustomCloudDrift != 0) ? clamp(u_cloudOpacity, 0.0, 1.0) : 1.0;
+    float alpha = (1.0 - transmittance) * distFade * cloudOpacity;
 
-    finalColor = vec4(lightEnergy * distFade, alpha);
+    finalColor = vec4(lightEnergy * distFade * cloudOpacity, alpha);
 }

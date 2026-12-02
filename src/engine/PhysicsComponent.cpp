@@ -43,6 +43,7 @@ PhysicsComponent::PhysicsComponent(PhysicsSystem* physicsSystem, btCollisionShap
     btRigidBody::btRigidBodyConstructionInfo rbInfo(mass, m_motionState, m_shape, localInertia);
     m_rigidBody = new btRigidBody(rbInfo);
     m_rigidBody->setUserPointer(this);
+    m_rigidBody->setUserIndex(kUserIndexTag);
 
     m_physicsSystem->AddPhysicsComponent(this);
 }
